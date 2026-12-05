@@ -1,6 +1,6 @@
 # Runner consolidation
 
-Status: done 2026-12-05.
+Status: done and deployed 2026-12-05.
 
 ## Final state
 
@@ -34,6 +34,10 @@ dedicated and route `deploy-nodev2` jobs to it.
 
 ## Verify
 
+- Deployed `3849d72` on nodev2 with `update-server.sh`. The service reconciled.
+- `gh-runner-primary` is online as a `CAC-Group` org runner with
+  `runner-class-cac` labels. The stale `Cordtus/poolbet` registration (978) is
+  removed.
 - `lxc list 'gh-runner-*'` shows only the baseline when the queue is empty.
 - Dispatch a `runner-class-cac` job. The scaler creates a clone, then removes it
   after the idle timeout.
