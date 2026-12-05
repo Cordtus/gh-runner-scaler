@@ -25,10 +25,12 @@ isolation or resources differ.
 2. Keep the shared cache profiles for npm, yarn, pip, and toolcache.
 3. Split a class only for a measured need: Docker/Buildx isolation, browser
    bundles, or a different toolchain.
-4. Install `lxc` and the Caddy root in the template before a cloned runner
-   runs an LXD deploy.
+4. Keep `lxc` and the LXD client certificate out of the generic template. Keep
+   one deploy-specific runner or class with the `lxc` client, the client
+   certificate, and the Caddy root. Route `deploy-nodev2` jobs there. The Caddy
+   root alone grants no LXD access.
 5. Retire the static `runner-the-clearooor` and `runner-cacmin` users after the
-   generic class passes both workflows.
+   deploy class passes both workflows.
 
 ## Open
 
