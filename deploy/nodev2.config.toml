@@ -171,6 +171,19 @@ runner_work_dir = "_work"
 template = "gh-runner-template"
 cache_profile = "node"
 
+# ChartLamp platform deploys: build client+server, SSH-install to
+# chartlamp-app (10.70.48.120) on pushes to main.
+[[runner_classes]]
+id = "chartlamp-deploy"
+org = "ChartLamp"
+prefix = "gh-runner-chartlamp"
+labels = "self-hosted,linux,x64,nodev2,runner-class-chartlamp-deploy"
+match_labels = ["self-hosted", "linux", "x64", "nodev2", "runner-class-chartlamp-deploy"]
+max_auto_runners = 2
+runner_work_dir = "_work"
+template = "gh-runner-template"
+cache_profile = "node"
+
 [webhook]
 enabled = true
 port = 9876

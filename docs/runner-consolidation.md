@@ -12,9 +12,10 @@ Status: done 2026-12-05.
   the Caddy root. It serves `deploy-nodev2` jobs only.
 - The `cac-group` class owns the baseline `gh-runner-primary`. The baseline is
   registered to the CAC-Group org and serves `[self-hosted, linux, x64]`.
-- Nine classes remain: `cac-group`, `cordtus-cosmoclerk`,
+- Ten classes remain: `cac-group`, `cordtus-cosmoclerk`,
   `cordtus-gist-manager`, `cordtus-grpcwebexplorer`, `cordtus-stickerbot`,
-  `gh-runner-scaler`, `the-clearooor`, `qmkui`, `the-downloadooor`.
+  `gh-runner-scaler`, `the-clearooor`, `qmkui`, `the-downloadooor`, and
+  `chartlamp-deploy`.
 - Removed classes: `cordtus-bmntpoolslist` (no workflows),
   `cordtus-the-queriooor` (runs on `ubuntu-latest`), and `node`,
   `node-foundry`, `node-browser` (archived `Cordtus/poolbet`).

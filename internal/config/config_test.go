@@ -604,6 +604,9 @@ func TestLoad_Nodev2ConfigIncludesRequiredRunnerTargets(t *testing.T) {
 			repo:       "Cordtus/cosmoclerk",
 			repoScoped: true,
 		},
+		"chartlamp-deploy": {
+			org: "ChartLamp",
+		},
 	}
 
 	for id, want := range expected {
