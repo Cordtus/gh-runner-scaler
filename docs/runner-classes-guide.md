@@ -4,6 +4,9 @@ This guide explains how to design the right `[[runner_classes]]` for your own
 workloads. It is the decision framework behind the working example in
 `deploy/nodev2.config.toml`.
 
+Current deployment and the consolidation proposal:
+[runner-consolidation.md](runner-consolidation.md).
+
 ## The mental model
 
 A runner class defines one logical runner type that the scaler creates on
