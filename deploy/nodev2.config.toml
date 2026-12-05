@@ -56,62 +56,6 @@ target = "/home/runner/.local/share/pnpm/store"
 source = "/cache/tool-cache"
 target = "/opt/hostedtoolcache"
 
-[cache_profiles.node-foundry]
-enabled = true
-pool = "pool9"
-volume = "runner-cache-foundry"
-
-[cache_profiles.node-foundry.prune]
-enabled = true
-interval = "24h"
-max_age = "336h"
-temp_max_age = "6h"
-paths = ["/cache/buildx"]
-
-[[cache_profiles.node-foundry.symlinks]]
-source = "/cache/npm"
-target = "/home/runner/.npm"
-
-[[cache_profiles.node-foundry.symlinks]]
-source = "/cache/pnpm"
-target = "/home/runner/.local/share/pnpm/store"
-
-[[cache_profiles.node-foundry.symlinks]]
-source = "/cache/foundry"
-target = "/home/runner/.foundry"
-
-[[cache_profiles.node-foundry.symlinks]]
-source = "/cache/tool-cache"
-target = "/opt/hostedtoolcache"
-
-[cache_profiles.node-browser]
-enabled = true
-pool = "pool9"
-volume = "runner-cache-browser"
-
-[cache_profiles.node-browser.prune]
-enabled = true
-interval = "24h"
-max_age = "336h"
-temp_max_age = "6h"
-paths = ["/cache/buildx"]
-
-[[cache_profiles.node-browser.symlinks]]
-source = "/cache/npm"
-target = "/home/runner/.npm"
-
-[[cache_profiles.node-browser.symlinks]]
-source = "/cache/pnpm"
-target = "/home/runner/.local/share/pnpm/store"
-
-[[cache_profiles.node-browser.symlinks]]
-source = "/cache/ms-playwright"
-target = "/home/runner/.cache/ms-playwright"
-
-[[cache_profiles.node-browser.symlinks]]
-source = "/cache/tool-cache"
-target = "/opt/hostedtoolcache"
-
 [[cache.symlinks]]
 source = "/cache/npm"
 target = "/home/runner/.npm"
@@ -143,16 +87,8 @@ match_labels = ["self-hosted", "linux", "x64", "runner-class-cac"]
 max_auto_runners = 6
 runner_work_dir = "_work"
 template = "gh-runner-template"
-
-[[runner_classes]]
-id = "cordtus-bmntpoolslist"
-repo = "Cordtus/bmntpoolslist"
-prefix = "gh-runner-bmntpoolslist"
-labels = "self-hosted,linux,x64,nodev2,docker,runner-class-cac"
-match_labels = ["self-hosted", "linux", "x64", "runner-class-cac"]
-max_auto_runners = 2
-runner_work_dir = "_work"
-template = "gh-runner-template"
+baseline = true
+baseline_name = "gh-runner-primary"
 
 [[runner_classes]]
 id = "cordtus-cosmoclerk"
@@ -195,16 +131,6 @@ runner_work_dir = "_work"
 template = "gh-runner-template"
 
 [[runner_classes]]
-id = "cordtus-the-queriooor"
-repo = "Cordtus/the-queriooor"
-prefix = "gh-runner-the-queriooor"
-labels = "self-hosted,linux,x64,nodev2,docker,runner-class-cac"
-match_labels = ["self-hosted", "linux", "x64", "runner-class-cac"]
-max_auto_runners = 2
-runner_work_dir = "_work"
-template = "gh-runner-template"
-
-[[runner_classes]]
 id = "gh-runner-scaler"
 repo = "Cordtus/gh-runner-scaler"
 prefix = "gh-runner-scaler"
@@ -233,41 +159,6 @@ match_labels = ["self-hosted", "linux", "x64", "nodev2", "docker", "runner-class
 max_auto_runners = 2
 runner_work_dir = "_work"
 template = "gh-runner-template"
-
-[[runner_classes]]
-id = "node"
-repo = "Cordtus/poolbet"
-prefix = "gh-runner-node"
-labels = "self-hosted,linux,x64,nodev2,docker,runner-class-node"
-match_labels = ["self-hosted", "linux", "x64", "nodev2", "docker", "runner-class-node"]
-max_auto_runners = 2
-runner_work_dir = "_work"
-template = "gh-runner-template"
-cache_profile = "node"
-baseline = true
-baseline_name = "gh-runner-primary"
-
-[[runner_classes]]
-id = "node-foundry"
-repo = "Cordtus/poolbet"
-prefix = "gh-runner-node-foundry"
-labels = "self-hosted,linux,x64,nodev2,docker,runner-class-node-foundry"
-match_labels = ["self-hosted", "linux", "x64", "nodev2", "docker", "runner-class-node-foundry"]
-max_auto_runners = 2
-runner_work_dir = "_work"
-template = "gh-runner-template"
-cache_profile = "node-foundry"
-
-[[runner_classes]]
-id = "node-browser"
-repo = "Cordtus/poolbet"
-prefix = "gh-runner-node-browser"
-labels = "self-hosted,linux,x64,nodev2,docker,runner-class-node-browser"
-match_labels = ["self-hosted", "linux", "x64", "nodev2", "docker", "runner-class-node-browser"]
-max_auto_runners = 2
-runner_work_dir = "_work"
-template = "gh-runner-template"
-cache_profile = "node-browser"
 
 [[runner_classes]]
 id = "the-downloadooor"

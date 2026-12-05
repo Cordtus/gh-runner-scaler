@@ -596,16 +596,12 @@ func TestLoad_Nodev2ConfigIncludesRequiredRunnerTargets(t *testing.T) {
 			repo:       "Cordtus/qmkui",
 			repoScoped: true,
 		},
-		"node": {
-			repo:       "Cordtus/poolbet",
+		"the-downloadooor": {
+			repo:       "Cordtus/the-downloadooor",
 			repoScoped: true,
 		},
-		"node-foundry": {
-			repo:       "Cordtus/poolbet",
-			repoScoped: true,
-		},
-		"node-browser": {
-			repo:       "Cordtus/poolbet",
+		"cordtus-cosmoclerk": {
+			repo:       "Cordtus/cosmoclerk",
 			repoScoped: true,
 		},
 	}
@@ -618,6 +614,13 @@ func TestLoad_Nodev2ConfigIncludesRequiredRunnerTargets(t *testing.T) {
 		if class.Org != want.org || class.Repo != want.repo || class.RepoScoped() != want.repoScoped {
 			t.Fatalf("nodev2 runner class %q = org %q repo %q repoScoped %v; want org %q repo %q repoScoped %v", id, class.Org, class.Repo, class.RepoScoped(), want.org, want.repo, want.repoScoped)
 		}
+	}
+	if _, ok := byID["node"]; ok {
+		t.Fatal("archived poolbet classes must not remain in the nodev2 config")
+	}
+	cac := byID["cac-group"]
+	if !cac.Baseline || cac.BaselineName != "gh-runner-primary" {
+		t.Fatalf("expected cac-group to own the baseline, got %+v", cac)
 	}
 	qmkui := byID["qmkui"]
 	if qmkui.Repo != "Cordtus/qmkui" || !qmkui.RepoScoped() {

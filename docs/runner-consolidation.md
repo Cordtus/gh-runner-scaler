@@ -1,38 +1,44 @@
 # Runner consolidation
 
-Status: proposed 2026-12-05. Not implemented.
+Status: done 2026-12-05.
 
-## Current
+## Final state
 
-- `gh-runner` is a static container with two per-repo runner users:
-  `runner-the-clearooor` and `runner-cacmin`.
-- `gh-runner-scaler` creates ephemeral runners from `gh-runner-template` for
-  four classes: `cac-group`, `gh-runner-scaler`, `chartlamp-deploy`, and the
-  disabled `axionic` class.
-- Every class uses the same template and the same cache profile set.
-- The template has no `lxc` client. The static `gh-runner` has one.
+- `gh-runner-scaler` runs on nodev2. It clones `gh-runner-template` per class.
+- `gh-runner-template` has the Caddy root. It has no `lxc` client and no LXD
+  client certificate, so a clone cannot manage LXD.
+- The static `gh-runner` container keeps one runner,
+  `nodev2-the-clearooor-1`. It has the `lxc` client, the client certificate, and
+  the Caddy root. It serves `deploy-nodev2` jobs only.
+- The `cac-group` class owns the baseline `gh-runner-primary`. The baseline is
+  registered to the CAC-Group org and serves `[self-hosted, linux, x64]`.
+- Nine classes remain: `cac-group`, `cordtus-cosmoclerk`,
+  `cordtus-gist-manager`, `cordtus-grpcwebexplorer`, `cordtus-stickerbot`,
+  `gh-runner-scaler`, `the-clearooor`, `qmkui`, `the-downloadooor`.
+- Removed classes: `cordtus-bmntpoolslist` (no workflows),
+  `cordtus-the-queriooor` (runs on `ubuntu-latest`), and `node`,
+  `node-foundry`, `node-browser` (archived `Cordtus/poolbet`).
 
-## Problem
+## Why per-repo classes remain
 
-The per-repo static runners duplicate the generic runner. The scaler already
-supports one template with cache profiles. Separate classes only help when
-isolation or resources differ.
+GitHub has no account-level self-hosted runners for personal accounts. Each
+`Cordtus/*` repository needs its own registration. The scaler keeps one class
+per repo, but all classes share one template and one cache profile set.
 
-## Proposal
+## Why the deploy runner stays separate
 
-1. Keep one generic class with labels `self-hosted,linux,x64,nodev2`. Add
-   `deploy-nodev2` to the same runner.
-2. Keep the shared cache profiles for npm, yarn, pip, and toolcache.
-3. Split a class only for a measured need: Docker/Buildx isolation, browser
-   bundles, or a different toolchain.
-4. Keep `lxc` and the LXD client certificate out of the generic template. Keep
-   one deploy-specific runner or class with the `lxc` client, the client
-   certificate, and the Caddy root. Route `deploy-nodev2` jobs there. The Caddy
-   root alone grants no LXD access.
-5. Retire the static `runner-the-clearooor` and `runner-cacmin` users after the
-   deploy class passes both workflows.
+The `lxc` client plus a client certificate can manage every container on
+nodev2. A generic runner must not hold that power. Keep the deploy runner
+dedicated and route `deploy-nodev2` jobs to it.
+
+## Verify
+
+- `lxc list 'gh-runner-*'` shows only the baseline when the queue is empty.
+- Dispatch a `runner-class-cac` job. The scaler creates a clone, then removes it
+  after the idle timeout.
+- Dispatch a `deploy-nodev2` job. The static `gh-runner` picks it up.
 
 ## Open
 
 - Confirm the chartlamp deploy path. It may use SSH, not `lxc`.
-- Measure cache hit rates before merging classes.
+- Measure cache hit rates before merging the remaining classes.
