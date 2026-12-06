@@ -96,7 +96,7 @@ repo = "CAC-Group/cacmin-bot"
 prefix = "gh-runner-cacminbot"
 labels = "self-hosted,linux,x64,nodev2,docker"
 match_labels = ["self-hosted", "linux", "x64"]
-max_auto_runners = 3
+max_auto_runners = 5
 runner_work_dir = "_work"
 template = "gh-runner-template"
 
