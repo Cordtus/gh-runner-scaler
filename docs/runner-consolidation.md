@@ -32,6 +32,12 @@ public-repos grant on the group. Repo-scoped runners serve their repo directly
 without the group gate. The class matches plain `[self-hosted, linux, x64]` so
 the repo's workflows need no label changes.
 
+`cordtus-mintlifier` was considered after the 2026-12-05 consolidation dropped
+the org-wide `cordtus` class it used to match, but the repo is archived on
+GitHub (read-only, no Actions), so it cannot run workflows and needs no class.
+Every active `Cordtus/*` class repo needs its own webhook — demand is
+webhook-driven only.
+
 ## Why the deploy runner stays separate
 
 The `lxc` client plus a client certificate can manage every container on
