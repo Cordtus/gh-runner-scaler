@@ -99,8 +99,6 @@ match_labels = ["self-hosted", "linux", "x64"]
 max_auto_runners = 3
 runner_work_dir = "_work"
 template = "gh-runner-template"
-baseline = true
-baseline_name = "gh-runner-cacminbot"
 
 [[runner_classes]]
 id = "cordtus-cosmoclerk"
