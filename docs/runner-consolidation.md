@@ -12,7 +12,7 @@ Status: done and deployed 2026-12-05.
   the Caddy root. It serves `deploy-nodev2` jobs only.
 - The `cac-group` class owns the baseline `gh-runner-primary`. The baseline is
   registered to the CAC-Group org and serves `[self-hosted, linux, x64]`.
-- Ten classes remain: `cac-group`, `cordtus-cosmoclerk`,
+- Ten classes remain: `cac-group`, `cac-group-cacminbot`, `cordtus-cosmoclerk`,
   `cordtus-gist-manager`, `cordtus-grpcwebexplorer`, `cordtus-stickerbot`,
   `gh-runner-scaler`, `the-clearooor`, `qmkui`, `the-downloadooor`, and
   `chartlamp-deploy`.
@@ -25,6 +25,12 @@ Status: done and deployed 2026-12-05.
 GitHub has no account-level self-hosted runners for personal accounts. Each
 `Cordtus/*` repository needs its own registration. The scaler keeps one class
 per repo, but all classes share one template and one cache profile set.
+
+`cac-group/cacmin-bot` also gets a repo-scoped class: org runner groups do not
+serve public repositories (jobs queue forever), and the owner rejected the
+public-repos grant on the group. Repo-scoped runners serve their repo directly
+without the group gate. The class matches plain `[self-hosted, linux, x64]` so
+the repo's workflows need no label changes.
 
 ## Why the deploy runner stays separate
 

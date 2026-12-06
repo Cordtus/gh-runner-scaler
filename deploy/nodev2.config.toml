@@ -91,6 +91,18 @@ baseline = true
 baseline_name = "gh-runner-primary"
 
 [[runner_classes]]
+id = "cac-group-cacminbot"
+repo = "CAC-Group/cacmin-bot"
+prefix = "gh-runner-cacminbot"
+labels = "self-hosted,linux,x64,nodev2,docker"
+match_labels = ["self-hosted", "linux", "x64"]
+max_auto_runners = 3
+runner_work_dir = "_work"
+template = "gh-runner-template"
+baseline = true
+baseline_name = "gh-runner-cacminbot"
+
+[[runner_classes]]
 id = "cordtus-cosmoclerk"
 repo = "Cordtus/cosmoclerk"
 prefix = "gh-runner-cosmoclerk"
