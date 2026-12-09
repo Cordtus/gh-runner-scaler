@@ -404,27 +404,42 @@ func (r *Reconciler) scaleDown(ctx context.Context, name string, runners []domai
 	var errs []error
 	result := scaleDownResult{}
 
-	// Stop and uninstall the service before config.sh removes the registration.
-	serviceStopped := true
-	if _, err := r.runtime.ExecCommand(ctx, name, []string{"bash", "-c", "cd " + runnerInstallDir + " && ./svc.sh stop"}); err != nil {
-		serviceStopped = false
-		errs = append(errs, fmt.Errorf("stop runner service: %w", err))
-	}
-	if serviceStopped {
-		if _, err := r.runtime.ExecCommand(ctx, name, []string{"bash", "-c", "cd " + runnerInstallDir + " && ./svc.sh uninstall"}); err != nil {
-			errs = append(errs, fmt.Errorf("uninstall runner service: %w", err))
-		}
+	// An ephemeral runner that finished its job may have stopped the
+	// container itself (or the container died); the in-container service
+	// steps cannot run against a stopped instance, and the registration is
+	// gone with it. Skip straight to container cleanup in that case.
+	status, statusErr := r.runtime.GetContainerStatus(ctx, name)
+	running := statusErr == nil && status == domain.StatusRunning
+	if statusErr != nil {
+		r.log.Warn("container status check failed; assuming running", "container", name, "error", statusErr)
+		running = true
 	}
 
-	// Deregister via config.sh remove (best-effort).
-	removeToken, err := r.getRemoveToken(ctx, pass)
-	if err != nil {
-		errs = append(errs, fmt.Errorf("get remove token: %w", err))
-	} else if removeToken != "" {
-		cmd := []string{"su", "-", "runner", "-c", fmt.Sprintf("cd %s && ./config.sh remove --token '%s'", runnerInstallDir, removeToken)}
-		if _, err := r.runtime.ExecCommand(ctx, name, cmd); err != nil {
-			errs = append(errs, fmt.Errorf("runner config remove: %w", err))
+	if running {
+		// Stop and uninstall the service before config.sh removes the registration.
+		serviceStopped := true
+		if _, err := r.runtime.ExecCommand(ctx, name, []string{"bash", "-c", "cd " + runnerInstallDir + " && ./svc.sh stop"}); err != nil {
+			serviceStopped = false
+			errs = append(errs, fmt.Errorf("stop runner service: %w", err))
 		}
+		if serviceStopped {
+			if _, err := r.runtime.ExecCommand(ctx, name, []string{"bash", "-c", "cd " + runnerInstallDir + " && ./svc.sh uninstall"}); err != nil {
+				errs = append(errs, fmt.Errorf("uninstall runner service: %w", err))
+			}
+		}
+
+		// Deregister via config.sh remove (best-effort).
+		removeToken, err := r.getRemoveToken(ctx, pass)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("get remove token: %w", err))
+		} else if removeToken != "" {
+			cmd := []string{"su", "-", "runner", "-c", fmt.Sprintf("cd %s && ./config.sh remove --token '%s'", runnerInstallDir, removeToken)}
+			if _, err := r.runtime.ExecCommand(ctx, name, cmd); err != nil {
+				errs = append(errs, fmt.Errorf("runner config remove: %w", err))
+			}
+		}
+	} else {
+		r.log.Info("container already stopped; skipping in-container cleanup", "event_type", "scale_down", "container", name)
 	}
 
 	// Belt-and-suspenders: delete via API.
@@ -443,9 +458,12 @@ func (r *Reconciler) scaleDown(ctx context.Context, name string, runners []domai
 		}
 	}
 
-	// Stop and delete container.
-	if err := r.runtime.StopContainer(ctx, name); err != nil {
-		errs = append(errs, fmt.Errorf("stop container: %w", err))
+	// Stop and delete container. An already-stopped instance is a no-op, not
+	// an error — the goal is a deleted container, not a stopped one.
+	if running {
+		if err := r.runtime.StopContainer(ctx, name); err != nil {
+			errs = append(errs, fmt.Errorf("stop container: %w", err))
+		}
 	}
 	if err := r.runtime.DeleteContainer(ctx, name); err != nil {
 		errs = append(errs, fmt.Errorf("delete container: %w", err))

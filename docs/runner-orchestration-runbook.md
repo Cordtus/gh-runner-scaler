@@ -8,6 +8,46 @@
 - `/var/lib/gh-runner-scaler/runner-distributions/current-version` records the verified template version.
 - The distribution timer checks daily; an unchanged version performs no download or LXD mutation.
 
+## Demand and teardown timing
+
+Know these windows before you read `journalctl` during a slow scale-up:
+
+- **Demand paths.** Webhook `workflow_job` events queue and clear demand
+  immediately; the poll loop (`poll_interval`, 30s) is the fallback. The queue
+  audit (`queue_audit_interval`, 5m) replaces the tracker with GitHub's
+  authoritative queued-job list, so webhook-missed completions self-heal within
+  one audit. Entries also expire after `demand_ttl` (30m). A missed or
+  disabled webhook only slows reaction time; it cannot strand demand.
+- **`needed` in the log is raw demand.** `queued demand requires overflow`
+  logs the pre-cap figure: with `max_auto_runners=2` and 5 queued jobs it
+  prints `queued_jobs=5 needed=5` while still creating only 2 runners. This is
+  not stale demand.
+- **Post-job teardown windows.** A container that stopped after its job is torn
+  down on the next pass (at most one `poll_interval` later). A container still
+  running with a deregistered ephemeral runner waits out the orphan grace
+  (`runnerAvailabilityGrace`, 2 minutes) before teardown, and counts against
+  `max_auto_runners` during that window. Expect up to ~2 minutes between job
+  completion and a freed slot when GitHub-hosted-style teardown is in play.
+- **Org webhook requirement.** Repo-level hooks deliver `workflow_job` events
+  only for that repo. Classes serving many repos want one org webhook on
+  `:9876`; the scaler rejects nothing else, so a missing org hook degrades
+  every unhooked repo to the 30s poll.
+
+## Template state beyond the runner archive
+
+`refresh-runner-template.sh` swaps only the runner archive inside the template.
+Template state installed manually persists across refreshes:
+
+- `gh-runner-template` carries a document-conversion toolchain (ghostscript,
+  qpdf, libreoffice-writer/calc, imagemagick + `magick` shim, libheif, and
+  bubblewrap) for ChartLamp's sanitizer tests, and a native postgres 16 with a
+  `chartlamp` superuser used by chartlamp-server test shards over TCP.
+- Snapshot `pre-ci-tools-2026-12-09` on nodev2 restores the pre-toolchain
+  state.
+- Recreating the template from scratch loses this state. Re-install the
+  toolchain and postgres before pointing any class at a fresh template; server
+  CI fails without them (its workflow no longer apt-installs the toolchain).
+
 ## Deploy
 
 From the repository checkout on nodev2:

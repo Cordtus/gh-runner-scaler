@@ -17,8 +17,11 @@ systemctl disable --now promtail.service 2>/dev/null || true
 rm -rf /home/runner/_diag/* /home/runner/_work/*
 install -d -m 0755 /var/lib/promtail /etc/gh-runner-observability
 printf "%s\n" "[Unit]" "Description=Promtail log shipper for the current ephemeral runner" "After=network-online.target" "" "[Service]" "Type=simple" "ExecStart=/usr/local/bin/promtail -config.file=/etc/gh-runner-observability/promtail.yml" "Restart=no" "" "[Install]" "WantedBy=multi-user.target" > /etc/systemd/system/promtail.service
-systemctl daemon-reload
-systemctl disable promtail.service
+# A freshly started container may not have systemd on the bus yet; the unit
+# file above is installed either way and a failed reload only delays it.
+timeout 60 bash -c "until systemctl is-system-running >/dev/null 2>&1; do sleep 2; done" || true
+systemctl daemon-reload 2>/dev/null || true
+systemctl disable promtail.service 2>/dev/null || true
 '
 /snap/bin/lxc stop "$template"
 trap - EXIT
