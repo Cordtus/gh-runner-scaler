@@ -56,6 +56,14 @@ From the repository checkout on nodev2:
 sudo ./deploy/deploy-runner-observability.sh
 ```
 
+This is the one deploy entry point: it ships `deploy/nodev2.config.toml` to
+`/etc/gh-runner-scaler/config.toml` (plain `update-server.sh` only installs
+the config when `GH_RUNNER_SCALER_CONFIG_SOURCE` is set — running it bare
+leaves the live config stale, which is exactly what happened on 2026-12-09
+when the cap change never reached `/etc`), restarts the daemon, refreshes the
+verified runner distribution, prepares the template for bounded log delivery,
+and verifies the service endpoints.
+
 The deployment builds and installs the daemon, installs the nodev2 config and
 systemd units, refreshes the verified runner distribution before restarting the
 scaler, clears inherited template logs, and verifies the service endpoints.
