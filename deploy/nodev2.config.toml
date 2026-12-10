@@ -1,15 +1,40 @@
-# nodev2 production config.
+# nodev2 production config — ONE generic runner pool.
+#
+# Design (owner directive 2026-12-10, restoring the original intent):
+# - `gh-runner` is the hand-maintained management container. It is never
+#   touched by the scaler (protected_containers).
+# - `gh-runner-1` is the permanent, always-running runner for the busiest
+#   target (ChartLamp): cloned from the template once, then re-registered
+#   in place if its runner ever goes offline. Never deleted.
+# - Overflow is ONE shared sequence shared by every GitHub target:
+#   `gh-runner-2`, `gh-runner-3`, ... cloned from the template on demand,
+#   torn down 15 minutes after their last job.
+# - Every runner shares the `gh-runner` management container's network
+#   (ghactbr0) and ONE persistent cache volume (pool9/runner-cache), so
+#   every clone sees the same npm/pnpm/yarn/pip/Playwright/buildx caches.
+# - Clone IPv4 addresses follow the name sequence: gh-runner-2 ->
+#   192.168.99.2, gh-runner-3 -> 192.168.99.3 (index 1 is the bridge
+#   gateway and stays dynamic).
+# - Workflows only need the base labels to land on the pool:
+#   runs-on: [self-hosted, linux, x64, nodev2, docker]
+#   The legacy per-repo labels below stay registered so existing
+#   workflows keep routing unchanged; new workflows should use the base
+#   labels (or their legacy label) only.
 # Secrets are loaded from /etc/gh-runner-scaler/env.
 
 [scaler]
-prefix = "gh-runner-auto"
+prefix = "gh-runner"
 max_auto_runners = 6
-idle_timeout = "600s"
+idle_timeout = "15m"
 poll_interval = "30s"
 queue_audit_interval = "5m"
 demand_ttl = "30m"
-labels = "self-hosted,linux,x64,runner-class-cac"
+labels = "self-hosted,linux,x64,nodev2,docker"
 runner_work_dir = "_work"
+# Never counted as overflow, never torn down. The template and the
+# baseline (gh-runner-1) are protected automatically; gh-runner is the
+# hand-maintained management container (Docker + BuildKit host).
+protected_containers = ["gh-runner", "gh-runner-template"]
 
 [container]
 provider = "lxd"
@@ -19,7 +44,11 @@ template = "gh-runner-template"
 socket = ""
 remote = ""
 network = "ghactbr0"
+ipv4_subnet = "192.168.99.0/24"
 
+# One shared cache volume for the whole pool: every runner sees the same
+# accumulated caches. The prune pass removes stale directories and
+# abandoned `*-next` Buildx exports on a 24-hour stamp.
 [cache]
 enabled = true
 pool = "pool9"
@@ -32,33 +61,13 @@ max_age = "336h"
 temp_max_age = "6h"
 paths = ["/cache/buildx"]
 
-[cache_profiles.node]
-enabled = true
-pool = "pool9"
-volume = "runner-cache"
-
-[cache_profiles.node.prune]
-enabled = true
-interval = "24h"
-max_age = "336h"
-temp_max_age = "6h"
-paths = ["/cache/buildx"]
-
-[[cache_profiles.node.symlinks]]
-source = "/cache/npm"
-target = "/home/runner/.npm"
-
-[[cache_profiles.node.symlinks]]
-source = "/cache/pnpm"
-target = "/home/runner/.local/share/pnpm/store"
-
-[[cache_profiles.node.symlinks]]
-source = "/cache/tool-cache"
-target = "/opt/hostedtoolcache"
-
 [[cache.symlinks]]
 source = "/cache/npm"
 target = "/home/runner/.npm"
+
+[[cache.symlinks]]
+source = "/cache/pnpm"
+target = "/home/runner/.local/share/pnpm/store"
 
 [[cache.symlinks]]
 source = "/cache/yarn"
@@ -67,6 +76,14 @@ target = "/home/runner/.cache/yarn"
 [[cache.symlinks]]
 source = "/cache/pip"
 target = "/home/runner/.cache/pip"
+
+[[cache.symlinks]]
+source = "/cache/ms-playwright"
+target = "/home/runner/.cache/ms-playwright"
+
+[[cache.symlinks]]
+source = "/cache/foundry"
+target = "/home/runner/.foundry"
 
 [[cache.symlinks]]
 source = "/cache/tool-cache"
@@ -78,121 +95,77 @@ org = "CAC-Group"
 
 [ci.github]
 
+# GitHub-target registrations. They share the generic pool: identical
+# prefix, capacity, idle timeout, template, cache, and network. The
+# legacy class labels keep existing workflows routing; drop a label once
+# its workflows migrate to the base label set.
+[[runner_classes]]
+id = "chartlamp"
+org = "ChartLamp"
+labels = "self-hosted,linux,x64,nodev2,docker,runner-class-chartlamp-deploy"
+match_labels = ["self-hosted", "linux", "x64"]
+baseline = true
+baseline_name = "gh-runner-1"
+
 [[runner_classes]]
 id = "cac-group"
 org = "CAC-Group"
-prefix = "gh-runner-cac"
 labels = "self-hosted,linux,x64,nodev2,docker,runner-class-cac"
-match_labels = ["self-hosted", "linux", "x64", "runner-class-cac"]
-max_auto_runners = 6
-runner_work_dir = "_work"
-template = "gh-runner-template"
-baseline = true
-baseline_name = "gh-runner-primary"
-
-[[runner_classes]]
-id = "cac-group-cacminbot"
-repo = "CAC-Group/cacmin-bot"
-prefix = "gh-runner-cacminbot"
-labels = "self-hosted,linux,x64,nodev2,docker"
 match_labels = ["self-hosted", "linux", "x64"]
-max_auto_runners = 5
-runner_work_dir = "_work"
-template = "gh-runner-template"
 
 [[runner_classes]]
-id = "cordtus-cosmoclerk"
-repo = "Cordtus/cosmoclerk"
-prefix = "gh-runner-cosmoclerk"
-labels = "self-hosted,linux,x64,nodev2,docker,runner-class-cac"
-match_labels = ["self-hosted", "linux", "x64", "runner-class-cac"]
-max_auto_runners = 4
-runner_work_dir = "_work"
-template = "gh-runner-template"
-
-[[runner_classes]]
-id = "cordtus-gist-manager"
-repo = "Cordtus/gist-manager"
-prefix = "gh-runner-gist-manager"
-labels = "self-hosted,linux,x64,nodev2,docker,runner-class-cac"
-match_labels = ["self-hosted", "linux", "x64", "runner-class-cac"]
-max_auto_runners = 4
-runner_work_dir = "_work"
-template = "gh-runner-template"
-
-[[runner_classes]]
-id = "cordtus-grpcwebexplorer"
-repo = "Cordtus/grpcwebexplorer"
-prefix = "gh-runner-grpcwebexplorer"
-labels = "self-hosted,linux,x64,nodev2,docker,runner-class-cac"
-match_labels = ["self-hosted", "linux", "x64", "runner-class-cac"]
-max_auto_runners = 4
-runner_work_dir = "_work"
-template = "gh-runner-template"
-
-[[runner_classes]]
-id = "cordtus-stickerbot"
-repo = "Cordtus/stickerbot"
-prefix = "gh-runner-stickerbot"
-labels = "self-hosted,linux,x64,nodev2,docker,runner-class-cac"
-match_labels = ["self-hosted", "linux", "x64", "runner-class-cac"]
-max_auto_runners = 4
-runner_work_dir = "_work"
-template = "gh-runner-template"
+id = "poolbet"
+repo = "Cordtus/poolbet"
+labels = "self-hosted,linux,x64,nodev2,docker,runner-class-node"
+match_labels = ["self-hosted", "linux", "x64"]
 
 [[runner_classes]]
 id = "gh-runner-scaler"
 repo = "Cordtus/gh-runner-scaler"
-prefix = "gh-runner-scaler"
 labels = "self-hosted,linux,x64,nodev2,docker,runner-class-gh-runner-scaler"
-match_labels = ["self-hosted", "linux", "x64", "nodev2", "docker", "runner-class-gh-runner-scaler"]
-max_auto_runners = 4
-runner_work_dir = "_work"
-template = "gh-runner-template"
+match_labels = ["self-hosted", "linux", "x64"]
 
 [[runner_classes]]
 id = "the-clearooor"
 repo = "Cordtus/the-clearooor"
-prefix = "gh-runner-the-clearooor"
 labels = "self-hosted,linux,x64,nodev2,docker,the-clearooor"
-match_labels = ["self-hosted", "linux", "x64", "nodev2", "docker", "the-clearooor"]
-max_auto_runners = 4
-runner_work_dir = "_work"
-template = "gh-runner-template"
+match_labels = ["self-hosted", "linux", "x64"]
 
 [[runner_classes]]
 id = "qmkui"
 repo = "Cordtus/qmkui"
-prefix = "gh-runner-qmkui"
 labels = "self-hosted,linux,x64,nodev2,docker,runner-class-qmkui"
-match_labels = ["self-hosted", "linux", "x64", "nodev2", "docker", "runner-class-qmkui"]
-max_auto_runners = 4
-runner_work_dir = "_work"
-template = "gh-runner-template"
+match_labels = ["self-hosted", "linux", "x64"]
+
+[[runner_classes]]
+id = "gist-manager"
+repo = "Cordtus/gist-manager"
+labels = "self-hosted,linux,x64,nodev2,docker,runner-class-cac"
+match_labels = ["self-hosted", "linux", "x64"]
+
+[[runner_classes]]
+id = "cosmoclerk"
+repo = "Cordtus/cosmoclerk"
+labels = "self-hosted,linux,x64,nodev2,docker,runner-class-cac"
+match_labels = ["self-hosted", "linux", "x64"]
+
+[[runner_classes]]
+id = "grpcwebexplorer"
+repo = "Cordtus/grpcwebexplorer"
+labels = "self-hosted,linux,x64,nodev2,docker,runner-class-cac"
+match_labels = ["self-hosted", "linux", "x64"]
+
+[[runner_classes]]
+id = "stickerbot"
+repo = "Cordtus/stickerbot"
+labels = "self-hosted,linux,x64,nodev2,docker,runner-class-cac"
+match_labels = ["self-hosted", "linux", "x64"]
 
 [[runner_classes]]
 id = "the-downloadooor"
 repo = "Cordtus/the-downloadooor"
-prefix = "gh-runner-the-downloadooor"
 labels = "self-hosted,linux,x64,nodev2,docker,runner-class-the-downloadooor"
-match_labels = ["self-hosted", "linux", "x64", "nodev2", "docker", "runner-class-the-downloadooor"]
-max_auto_runners = 4
-runner_work_dir = "_work"
-template = "gh-runner-template"
-cache_profile = "node"
-
-# ChartLamp platform deploys: build client+server, SSH-install to
-# chartlamp-app (10.70.48.120) on pushes to main.
-[[runner_classes]]
-id = "chartlamp-deploy"
-org = "ChartLamp"
-prefix = "gh-runner-chartlamp"
-labels = "self-hosted,linux,x64,nodev2,runner-class-chartlamp-deploy"
-match_labels = ["self-hosted", "linux", "x64", "nodev2", "runner-class-chartlamp-deploy"]
-max_auto_runners = 4
-runner_work_dir = "_work"
-template = "gh-runner-template"
-cache_profile = "node"
+match_labels = ["self-hosted", "linux", "x64"]
 
 [webhook]
 enabled = true

@@ -39,6 +39,10 @@ type ScalerConfig struct {
 	DemandTTL          Duration `toml:"demand_ttl"`
 	Labels             string   `toml:"labels"`
 	RunnerWorkDir      string   `toml:"runner_work_dir"`
+	// ProtectedContainers names containers the scaler must never count as
+	// overflow or tear down (hand-maintained management containers; the
+	// template and the baseline are protected automatically).
+	ProtectedContainers []string `toml:"protected_containers"`
 }
 
 // RunnerClassConfig describes one logical runner class managed by the router.
@@ -95,6 +99,12 @@ type LXDConfig struct {
 	// Network is the LXD managed network (bridge) to attach runner NICs to.
 	// Empty means inherit the template's existing NIC configuration.
 	Network string `toml:"network"`
+	// IPv4Subnet pins each overflow clone to a static address derived from
+	// the number in its name (gh-runner-2 on 192.168.99.0/24 becomes
+	// 192.168.99.2). Empty keeps the bridge's dynamic DHCP assignment. The
+	// subnet's first address is reserved for the bridge gateway and is never
+	// assigned to a clone.
+	IPv4Subnet string `toml:"ipv4_subnet"`
 }
 
 // CacheConfig controls the persistent cache volume.
@@ -368,17 +378,17 @@ func validate(cfg *Config) error {
 		return err
 	}
 	seenIDs := make(map[string]struct{}, len(classes))
-	seenPrefixes := make(map[string]string, len(classes))
 	baselines := 0
 	for _, class := range classes {
 		if _, exists := seenIDs[class.ID]; exists {
 			return fmt.Errorf("runner class id must be unique: %s", class.ID)
 		}
 		seenIDs[class.ID] = struct{}{}
-		if previous, exists := seenPrefixes[class.Prefix]; exists {
-			return fmt.Errorf("runner class prefix must be unique: %s used by %s and %s", class.Prefix, previous, class.ID)
-		}
-		seenPrefixes[class.Prefix] = class.ID
+		// Classes MAY share a prefix: a generic pool names every overflow
+		// runner from one sequence (gh-runner-2, gh-runner-3, ...) while the
+		// GitHub targets stay separate. The reconciler treats the prefix as
+		// one shared overflow namespace, so all classes sharing a prefix
+		// must also declare the same max_auto_runners.
 		if class.Baseline {
 			baselines++
 			if class.BaselineName == "" {
@@ -389,14 +399,22 @@ func validate(cfg *Config) error {
 	if baselines > 1 {
 		return fmt.Errorf("only one runner class may enable baseline")
 	}
+	// Classes sharing a prefix share one overflow pool: they must agree on
+	// its capacity or the smallest cap starves the whole namespace.
+	poolCaps := make(map[string]int)
 	for _, class := range classes {
-		if !class.Baseline {
-			continue
+		if previous, exists := poolCaps[class.Prefix]; exists && previous != class.MaxAutoRunners {
+			return fmt.Errorf("runner classes sharing prefix %s must declare the same max_auto_runners (%d vs %d on %s)", class.Prefix, previous, class.MaxAutoRunners, class.ID)
 		}
-		for prefix := range seenPrefixes {
-			if strings.HasPrefix(class.BaselineName, prefix) {
-				return fmt.Errorf("runner class %s baseline_name must not start with a managed runner prefix", class.ID)
-			}
+		poolCaps[class.Prefix] = class.MaxAutoRunners
+	}
+	// The baseline container may live inside a class's managed prefix (a
+	// generic pool names the permanent runner gh-runner-1 under prefix
+	// gh-runner): the reconciler protects the baseline, the template, and
+	// configured protected containers from scale-down and capacity math.
+	if cfg.Container.LXD.IPv4Subnet != "" {
+		if _, err := domain.StaticIPv4(cfg.Container.LXD.IPv4Subnet, 2); err != nil {
+			return fmt.Errorf("container.lxd.ipv4_subnet is not a usable IPv4 subnet: %w", err)
 		}
 	}
 	if cfg.Webhook.Enabled && cfg.CI.GitHub.WebhookSecret == "" && cfg.CI.Provider == "github" {

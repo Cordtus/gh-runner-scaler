@@ -24,6 +24,7 @@ type Runtime struct {
 	template string
 	remote   string // stored for logging; the server connection already targets the remote
 	network  string // managed network to attach runner NICs to; empty inherits template NIC
+	ipv4     string // pool subnet for name-derived static clone addresses; empty = dynamic DHCP
 }
 
 // New connects to a local or remote LXD daemon and returns a Runtime.
@@ -36,7 +37,11 @@ type Runtime struct {
 //
 // TLS certs are read from certPath/keyPath if provided, or from the
 // standard LXD client config directory (~/.config/lxc/).
-func New(socket, remote, remoteURL, certPath, keyPath, template, network string) (*Runtime, error) {
+//
+// ipv4Subnet is the pool subnet for static clone addresses. When set, a
+// clone whose name ends in a number N gets the subnet address N (index 1,
+// the bridge gateway, is never assigned). Empty keeps dynamic DHCP.
+func New(socket, remote, remoteURL, certPath, keyPath, template, network, ipv4Subnet string) (*Runtime, error) {
 	var server lxdclient.InstanceServer
 	var err error
 
@@ -76,6 +81,7 @@ func New(socket, remote, remoteURL, certPath, keyPath, template, network string)
 		template: template,
 		remote:   remote,
 		network:  network,
+		ipv4:     ipv4Subnet,
 	}, nil
 }
 
@@ -252,6 +258,28 @@ func (r *Runtime) CloneFromTemplate(ctx context.Context, name string) error {
 			eth0["nictype"] = "bridged"
 			inst.Devices["eth0"] = eth0
 			changed = true
+		}
+	}
+
+	// Pin a static address derived from the name's sequence number
+	// (gh-runner-3 on 192.168.99.0/24 -> 192.168.99.3). Names without a
+	// usable index keep the bridge's dynamic DHCP lease.
+	if r.ipv4 != "" {
+		if index, ok := domain.TrailingIndex(name); ok {
+			ip, err := domain.StaticIPv4(r.ipv4, index)
+			if err != nil {
+				return fmt.Errorf("deriving static address for %s on %s: %w", name, r.ipv4, err)
+			}
+			eth0, ok := inst.Devices["eth0"]
+			if !ok {
+				eth0 = map[string]string{"type": "nic", "nictype": "bridged", "name": "eth0"}
+				inst.Devices["eth0"] = eth0
+			}
+			if eth0["ipv4.address"] != ip {
+				eth0["ipv4.address"] = ip
+				inst.Devices["eth0"] = eth0
+				changed = true
+			}
 		}
 	}
 
