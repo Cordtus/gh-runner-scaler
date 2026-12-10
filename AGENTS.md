@@ -29,7 +29,7 @@ Go 1.26+ from `go.mod`. No lint/test runner beyond these. `deploy/tests/*.sh` ar
 
 ## Config and secrets
 
-- Copy `config.example.toml` to `config.toml`; both are git-ignored. Only `deploy/nodev2.config.toml` is the tracked live config.
+- Copy `config.example.toml` to `config.toml`; both are git-ignored. The nodev2 live config is **host-local** (`/etc/gh-runner-scaler/config.toml`) and deliberately not tracked in this repo — a private copy lives in the ChartLamp workspace dev-docs.
 - Secrets never live in the TOML: `GH_SCALER_GITHUB_TOKEN`, `GH_WEBHOOK_SECRET`, `GH_SCALER_LOG_TOKEN` (logs endpoint), `LOKI_PUSH_URL`/`LOKI_USERNAME`/`LOKI_API_KEY` (or legacy `GRAFANA_CLOUD_API_KEY`).
 - Production reads `/etc/gh-runner-scaler/config.toml` and `/etc/gh-runner-scaler/env` (mode 600) via the systemd unit's `EnvironmentFile=`. State lives at `/var/lib/gh-runner-scaler/state/` (repo `.state/` is local-dev scratch, git-ignored).
 - Webhook listener on `:9876`: POST `/` (webhook), GET `/healthz`, `/statusz`, and `/logs` (bearer auth, defaults to `GH_WEBHOOK_SECRET`).
@@ -38,7 +38,7 @@ Go 1.26+ from `go.mod`. No lint/test runner beyond these. `deploy/tests/*.sh` ar
 
 - Target host: **nodev2** (`bv@192.168.0.170`), repo checked out there. Deploy from that checkout, never from this dev box.
 - `./deploy/update-server.sh` rebuilds from source, installs binary + systemd units + `deploy/` helper scripts, and restarts `gh-runner-scaler.service`. It refuses to run without `/etc/gh-runner-scaler/{config.toml,env}` (unless the repo `config.toml` exists and the live config is missing). Requires a Go toolchain on the host.
-- To deploy the tracked live config: `GH_RUNNER_SCALER_CONFIG_SOURCE=deploy/nodev2.config.toml ./deploy/update-server.sh`. Full deploy with observability setup: `./deploy/deploy-runner-observability.sh` (run on nodev2).
+- Deploy from the nodev2 checkout: `./deploy/update-server.sh` (rebuild + restart, never touches the live config) or the full deploy with observability setup: `./deploy/deploy-runner-observability.sh`.
 - `deploy/refresh-runner-template.sh` (driven by `gh-runner-distribution-refresh.timer`) downloads verified `actions/runner` archives into the stopped template. Manual version pinning is in `docs/runner-orchestration-runbook.md`.
 - User-facing setup helpers (both unit-tested in `deploy/tests/`, run manually): `deploy/setup-github.sh` validates a GitHub token and creates/updates the webhook via the GitHub API; `deploy/deploy-grafana-dashboard.sh` imports `deploy/grafana-dashboard.json` into an existing Grafana, rewriting the Loki datasource UID.
 - `docs/runner-classes-guide.md` is the user-facing decision guide for designing `[[runner_classes]]`; the README Quickstart is the onboarding path.

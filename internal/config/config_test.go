@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -551,26 +552,66 @@ func TestLoad_ConfigExampleIsGenericStarter(t *testing.T) {
 	}
 }
 
-func TestLoad_Nodev2ConfigIncludesRequiredRunnerTargets(t *testing.T) {
+func TestLoad_GenericPoolConfig(t *testing.T) {
 	t.Setenv("GH_SCALER_GITHUB_TOKEN", "token")
 	t.Setenv("GH_WEBHOOK_SECRET", "webhook-secret")
 	t.Setenv("LOKI_PUSH_URL", "https://logs.example/loki/api/v1/push")
-	t.Setenv("LOKI_USERNAME", "")
-	t.Setenv("LOKI_API_KEY", "")
-	t.Setenv("LOKI_PASSWORD", "")
-	t.Setenv("GRAFANA_CLOUD_API_KEY", "")
 	t.Setenv("RUNNER_LOG_LOKI_PUSH_URL", "http://192.168.0.157:3100/loki/api/v1/push")
 	t.Setenv("RUNNER_LOG_LOKI_HEALTH_URL", "http://192.168.0.157:3100/ready")
-	t.Setenv("RUNNER_LOG_LOKI_USERNAME", "")
-	t.Setenv("RUNNER_LOG_LOKI_PASSWORD", "")
-	t.Setenv("RUNNER_LOG_LOKI_API_KEY", "")
 
-	cfg, err := Load("../../deploy/nodev2.config.toml")
-	if err != nil {
-		t.Fatalf("Load nodev2 config failed: %v", err)
+	// The nodev2 config is host-local and not tracked; this fixture mirrors
+	// its generic-pool shape so the invariants stay covered.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	fixture := `
+[scaler]
+prefix = "gh-runner"
+max_auto_runners = 6
+idle_timeout = "15m"
+labels = "self-hosted,linux,x64,nodev2,docker"
+protected_containers = ["gh-runner", "gh-runner-template"]
+
+[container]
+provider = "lxd"
+template = "gh-runner-template"
+
+[container.lxd]
+network = "ghactbr0"
+ipv4_subnet = "192.168.99.0/24"
+
+[cache]
+enabled = true
+pool = "pool9"
+volume = "runner-cache"
+
+[ci]
+provider = "github"
+org = "CAC-Group"
+
+[[runner_classes]]
+id = "chartlamp"
+org = "ChartLamp"
+labels = "self-hosted,linux,x64,nodev2,docker,runner-class-chartlamp-deploy"
+match_labels = ["self-hosted", "linux", "x64"]
+baseline = true
+baseline_name = "gh-runner-1"
+
+[[runner_classes]]
+id = "gh-runner-scaler"
+repo = "Cordtus/gh-runner-scaler"
+labels = "self-hosted,linux,x64,nodev2,docker,runner-class-gh-runner-scaler"
+match_labels = ["self-hosted", "linux", "x64"]
+`
+	if err := os.WriteFile(path, []byte(fixture), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	if cfg.Container.LXD.Network != "ghactbr0" {
-		t.Fatalf("nodev2 LXD network = %q, want ghactbr0", cfg.Container.LXD.Network)
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load generic pool config failed: %v", err)
+	}
+	if cfg.Container.LXD.Network != "ghactbr0" || cfg.Container.LXD.IPv4Subnet != "192.168.99.0/24" {
+		t.Fatalf("LXD network/subnet = %q/%q", cfg.Container.LXD.Network, cfg.Container.LXD.IPv4Subnet)
 	}
 	classes, err := cfg.RunnerClassConfigs()
 	if err != nil {
@@ -578,73 +619,30 @@ func TestLoad_Nodev2ConfigIncludesRequiredRunnerTargets(t *testing.T) {
 	}
 	byID := make(map[string]RunnerClass, len(classes))
 	for _, class := range classes {
-		if _, exists := byID[class.ID]; exists {
-			t.Fatalf("duplicate nodev2 runner class ID %q", class.ID)
-		}
 		byID[class.ID] = class
 	}
-
-	expected := map[string]struct {
-		org        string
-		repo       string
-		repoScoped bool
-	}{
-		"cac-group": {
-			org: "CAC-Group",
-		},
-		"gh-runner-scaler": {
-			repo:       "Cordtus/gh-runner-scaler",
-			repoScoped: true,
-		},
-		"the-clearooor": {
-			repo:       "Cordtus/the-clearooor",
-			repoScoped: true,
-		},
-		"qmkui": {
-			repo:       "Cordtus/qmkui",
-			repoScoped: true,
-		},
-		"the-downloadooor": {
-			repo:       "Cordtus/the-downloadooor",
-			repoScoped: true,
-		},
-		"cordtus-cosmoclerk": {
-			repo:       "Cordtus/cosmoclerk",
-			repoScoped: true,
-		},
-		"chartlamp-deploy": {
-			org: "ChartLamp",
-		},
+	chartlamp, ok := byID["chartlamp"]
+	if !ok {
+		t.Fatalf("missing chartlamp class; got IDs %v", sortedClassIDs(byID))
 	}
-
-	for id, want := range expected {
-		class, ok := byID[id]
-		if !ok {
-			t.Fatalf("missing required nodev2 runner class %q; got IDs %v", id, sortedClassIDs(byID))
-		}
-		if class.Org != want.org || class.Repo != want.repo || class.RepoScoped() != want.repoScoped {
-			t.Fatalf("nodev2 runner class %q = org %q repo %q repoScoped %v; want org %q repo %q repoScoped %v", id, class.Org, class.Repo, class.RepoScoped(), want.org, want.repo, want.repoScoped)
-		}
+	if chartlamp.Org != "ChartLamp" || chartlamp.RepoScoped() {
+		t.Fatalf("chartlamp class = org %q repo %q; want the ChartLamp org", chartlamp.Org, chartlamp.Repo)
 	}
-	if _, ok := byID["node"]; ok {
-		t.Fatal("archived poolbet classes must not remain in the nodev2 config")
+	if !chartlamp.Baseline || chartlamp.BaselineName != "gh-runner-1" {
+		t.Fatalf("expected chartlamp to own the gh-runner-1 baseline, got %+v", chartlamp)
 	}
-	cac := byID["cac-group"]
-	if !cac.Baseline || cac.BaselineName != "gh-runner-primary" {
-		t.Fatalf("expected cac-group to own the baseline, got %+v", cac)
+	scaler, ok := byID["gh-runner-scaler"]
+	if !ok || scaler.Repo != "Cordtus/gh-runner-scaler" || !scaler.RepoScoped() {
+		t.Fatalf("expected repo-scoped gh-runner-scaler class, got %+v", scaler)
 	}
-	qmkui := byID["qmkui"]
-	if qmkui.Repo != "Cordtus/qmkui" || !qmkui.RepoScoped() {
-		t.Fatalf("expected qmkui repo class, got %+v", qmkui)
+	if scaler.Prefix != "gh-runner" || scaler.MaxAutoRunners != chartlamp.MaxAutoRunners {
+		t.Fatalf("shared pool mismatch: prefix %q cap %d vs chartlamp cap %d", scaler.Prefix, scaler.MaxAutoRunners, chartlamp.MaxAutoRunners)
 	}
-	if qmkui.Prefix != "gh-runner-qmkui" || qmkui.MaxAutoRunners != 2 || qmkui.RunnerWorkDir != "_work" || qmkui.Template != "gh-runner-template" {
-		t.Fatalf("unexpected qmkui runner settings: %+v", qmkui)
+	if got := strings.Join(chartlamp.MatchLabels, ","); got != "self-hosted,linux,x64" {
+		t.Fatalf("unexpected chartlamp match labels: %q", got)
 	}
-	if qmkui.Labels != "self-hosted,linux,x64,nodev2,docker,runner-class-qmkui" {
-		t.Fatalf("unexpected qmkui labels: %q", qmkui.Labels)
-	}
-	if got := strings.Join(qmkui.MatchLabels, ","); got != "self-hosted,linux,x64,nodev2,docker,runner-class-qmkui" {
-		t.Fatalf("unexpected qmkui match labels: %q", got)
+	if cfg.Scaler.Prefix != "gh-runner" || len(cfg.Scaler.ProtectedContainers) != 2 {
+		t.Fatalf("scaler prefix/protected = %q/%v", cfg.Scaler.Prefix, cfg.Scaler.ProtectedContainers)
 	}
 }
 

@@ -1,8 +1,7 @@
 # Designing Runner Classes
 
 This guide explains how to design the right `[[runner_classes]]` for your own
-workloads. It is the decision framework behind the working example in
-`deploy/nodev2.config.toml`.
+workloads. It is the decision framework behind a working runner setup.
 
 Current deployment and the consolidation proposal:
 [runner-consolidation.md](runner-consolidation.md).
@@ -169,9 +168,9 @@ that class; a job with no labels wakes every class for the target.
 
 ## Worked examples
 
-The live `deploy/nodev2.config.toml` shows the pattern: one org-scoped
-CAC-Group class plus repo-scoped classes, all sharing one template, with three
-cache profiles for Node, Node+Foundry, and Node+Playwright.
+The nodev2 host shows the pattern: one org-scoped class per org target plus
+repo-scoped classes, all sharing one template, one generic prefix, and one
+cache volume — a single generic pool.
 
 ### Catch-all classes on a personal account
 

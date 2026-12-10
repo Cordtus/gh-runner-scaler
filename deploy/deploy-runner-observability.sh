@@ -35,7 +35,12 @@ awk -v push="${push_url}" -v health="${health_url}" '
 install -m 0600 "${tmp_env}" "${env_path}"
 
 cd "${repo_root}"
-GH_RUNNER_SCALER_CONFIG_SOURCE=deploy/nodev2.config.toml ./deploy/update-server.sh
+# The live config is host-local (/etc/gh-runner-scaler/config.toml) and is
+# deliberately NOT tracked in this repo or shipped by deploys — it holds
+# host topology and this script must never overwrite an operator edit.
+# update-server.sh only installs a config when explicitly asked via
+# GH_RUNNER_SCALER_CONFIG_SOURCE.
+./deploy/update-server.sh
 
 systemctl is-active --quiet gh-runner-scaler.service
 status_url="http://127.0.0.1:9876/statusz"
