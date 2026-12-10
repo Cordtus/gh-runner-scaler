@@ -24,7 +24,7 @@ Go 1.26+ from `go.mod`. No lint/test runner beyond these. `deploy/tests/*.sh` ar
 - `cmd/scaler/main.go` is the composition root and the **only** file importing provider packages. `internal/` depends only on interfaces in `internal/iface/` (`ContainerRuntime`, `CIProvider`, `CacheManager`, `MetricsBackend`, `StateStore`).
 - Adding a provider = new `provider/<name>/` package implementing an interface + one `case` in `main.go` (`wireRuntimeAndCache`, `wireCIProvider`, etc.). Zero `internal/` changes.
 - `internal/engine` = scaling logic; `internal/daemon` = goroutine orchestration, webhook HTTP server, logs, metrics loop; `internal/demand` = queued-demand tracking; `internal/runnerobs` = runner log delivery bootstrap.
-- With `[[runner_classes]]` in config, per-group state lives under `<state.filesystem.dir>/runner-groups/<id>/`; a config with no classes uses the state dir directly. Multiple classes sharing a GitHub target share one `ghprovider.Provider` via `ShareRunnerCacheWith` (runner-inventory + registration-token cache).
+- With `[[runner_classes]]` in config, per-group state lives under `<state.filesystem.dir>/runner-groups/<prefix>/` — classes sharing a prefix share ONE store so busy stamps cross class boundaries; a config with no classes uses the state dir directly. Multiple classes sharing a GitHub target share one `ghprovider.Provider` via `ShareRunnerCacheWith` (runner-inventory + registration-token cache).
 - CLI: `gh-runner-scaler daemon` (default), `reconcile`, `version`. `--config` defaults to `config.toml`. **`reconcile` is an active pass, not a dry-run** — it creates and tears down runners/containers.
 
 ## Config and secrets

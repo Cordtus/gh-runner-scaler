@@ -246,15 +246,10 @@ func wireRunnerGroups(cfg *config.Config, log *slog.Logger) ([]daemon.RunnerGrou
 // through a shared prefix.
 func protectedContainersFor(cfg *config.Config, class config.RunnerClass, allBaselines []string) []string {
 	protected := append([]string(nil), cfg.Scaler.ProtectedContainers...)
-	if class.Baseline && class.BaselineName != "" {
-		protected = append(protected, class.BaselineName)
-	}
-	for _, baseline := range allBaselines {
-		if baseline != class.BaselineName {
-			protected = append(protected, baseline)
-		}
-	}
-	return protected
+	// Every baseline is protected for every class unconditionally: a class
+	// that declared a baseline_name without enabling `baseline` must still
+	// never count or tear down another class's permanent runner.
+	return append(protected, allBaselines...)
 }
 
 func wireRuntimeAndCache(cfg *config.Config, class config.RunnerClass) (iface.ContainerRuntime, iface.CacheManager, error) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/Cordtus/gh-runner-scaler/internal/config"
@@ -71,5 +72,26 @@ func TestWireCIProvider_UsesOrgOrRepoRegistrationURL(t *testing.T) {
 	}
 	if providers["repo:cordtus/gh-runner-scaler"] == nil {
 		t.Fatal("expected repo target provider cached under repo:cordtus/gh-runner-scaler")
+	}
+}
+
+// Every baseline is protected for every class, unconditionally: a class
+// that merely declares a baseline_name (baseline = false) must still never
+// count or tear down another target's permanent runner through a shared
+// prefix.
+func TestProtectedContainersFor_IncludesAllBaselines(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Scaler.ProtectedContainers = []string{"gh-runner"}
+	owner := config.RunnerClass{ID: "chartlamp", Prefix: "gh-runner", Baseline: true, BaselineName: "gh-runner-1"}
+	sibling := config.RunnerClass{ID: "cac-group", Prefix: "gh-runner"}
+	allBaselines := []string{"gh-runner-1"}
+
+	ownerProtected := protectedContainersFor(cfg, owner, allBaselines)
+	if !slices.Contains(ownerProtected, "gh-runner-1") || !slices.Contains(ownerProtected, "gh-runner") {
+		t.Fatalf("owner protected = %v, want gh-runner and gh-runner-1", ownerProtected)
+	}
+	siblingProtected := protectedContainersFor(cfg, sibling, allBaselines)
+	if !slices.Contains(siblingProtected, "gh-runner-1") {
+		t.Fatalf("sibling protected = %v, want the owner's baseline gh-runner-1", siblingProtected)
 	}
 }

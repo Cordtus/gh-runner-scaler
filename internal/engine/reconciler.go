@@ -279,9 +279,12 @@ func (r *Reconciler) configureClonedRunner(ctx context.Context, name, token stri
 	}
 
 	// Start container. A running instance (the in-place baseline repair)
-	// is already booted — starting it again is a LXD error.
+	// is already booted — starting it again is a LXD error. An unknown
+	// status (lookup failure) still attempts the start, exactly like the
+	// pre-repair behavior; a failed lookup on a running baseline costs one
+	// failed repair attempt and the closure keeps the container.
 	status, statusErr := r.runtime.GetContainerStatus(ctx, name)
-	if statusErr == nil && status != domain.StatusRunning {
+	if statusErr != nil || status != domain.StatusRunning {
 		if err := r.runtime.StartContainer(ctx, name); err != nil {
 			return r.scaleUpFailure(name, "starting container", err, cleanup(false))
 		}
@@ -590,11 +593,20 @@ func (r *Reconciler) scaleDown(ctx context.Context, name string, runners []domai
 	return result
 }
 
-// nextName finds the next available container name (e.g. gh-runner-auto-1, -2, ...).
+// nextName finds the next available container name (e.g. gh-runner-2, -3, ...).
+// The template and the configured protected names are reserved even when no
+// container with that name exists yet: a fresh baseline clone named
+// gh-runner-1 must never race an overflow clone onto the same name.
 func (r *Reconciler) nextName(existing []domain.Container) string {
 	used := make(map[string]bool, len(existing))
 	for _, c := range existing {
 		used[c.Name] = true
+	}
+	if r.cfg.Template != "" {
+		used[r.cfg.Template] = true
+	}
+	for _, protected := range r.cfg.ProtectedContainers {
+		used[protected] = true
 	}
 
 	for i := 1; ; i++ {

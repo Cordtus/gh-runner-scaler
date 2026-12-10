@@ -21,7 +21,10 @@ demand. It is the combination of five choices:
 
 **The generic-pool pattern (nodev2).** When every workload can share one
 template and one cache volume, give all classes the SAME `prefix` and the
-same `max_auto_runners`. The overflow namespace is then one shared sequence
+same `max_auto_runners`, `idle_timeout`, and `template` — the validator
+rejects a shared prefix whose classes disagree on any of the three, because
+they share one lifecycle, not just one namespace. The overflow namespace is
+then one shared sequence
 (`gh-runner-2`, `gh-runner-3`, ...) with one shared capacity cap, no matter
 which GitHub target triggered the scale-up, and every class declares the
 permanent runner through `baseline = true` on exactly one of them

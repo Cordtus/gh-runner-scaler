@@ -184,22 +184,9 @@ func lxdConfigDir() string {
 func (r *Runtime) CloneFromTemplate(ctx context.Context, name string) error {
 	// Resolve the pinned address BEFORE creating the instance: a refusal
 	// (unusable index) must not leave an orphan clone behind.
-	var staticIPv4 string
-	if r.ipv4 != "" {
-		if index, ok := domain.TrailingIndex(name); ok {
-			if index == 1 {
-				// Index 1 is the bridge gateway on a managed LXD bridge:
-				// the -1 container (the permanent baseline) keeps its
-				// dynamic DHCP lease.
-				staticIPv4 = ""
-			} else {
-				ip, err := domain.StaticIPv4(r.ipv4, index)
-				if err != nil {
-					return fmt.Errorf("deriving static address for %s on %s: %w", name, r.ipv4, err)
-				}
-				staticIPv4 = ip
-			}
-		}
+	staticIPv4, err := resolveStaticIPv4(r.ipv4, name)
+	if err != nil {
+		return fmt.Errorf("deriving static address for %s on %s: %w", name, r.ipv4, err)
 	}
 
 	source, _, err := r.server.GetInstance(r.template)
@@ -283,10 +270,9 @@ func (r *Runtime) CloneFromTemplate(ctx context.Context, name string) error {
 
 	// Pin a static address derived from the name's sequence number
 	// (gh-runner-3 on 192.168.99.0/24 -> 192.168.99.3). Index 1 is the
-	// bridge gateway on a managed LXD bridge and names without an index
-	// (the baseline gh-runner-1, manual containers) keep the dynamic DHCP
-	// lease — StaticIPv4 refuses index 1 by design and cloneWithFreshName
-	// only offers indexes the baseline numbering leaves free.
+	// bridge gateway on a managed LXD bridge: the -1 container keeps its
+	// dynamic DHCP lease, and nextName reserves protected names (the
+	// baseline) so overflow clones only ever get indexes >= 2.
 	if staticIPv4 != "" {
 		eth0, ok := inst.Devices["eth0"]
 		if !ok {
@@ -531,3 +517,22 @@ func mapStatus(s string) domain.ContainerStatus {
 
 // Ensure stdout/stderr satisfy io.Writer at compile time.
 var _ io.Writer = (*bytes.Buffer)(nil)
+
+// resolveStaticIPv4 decides the pinned address for a clone name before the
+// instance is created: unnumbered names and gateway index 1 keep DHCP (empty
+// result), any other trailing index must resolve inside the subnet.
+func resolveStaticIPv4(subnet, name string) (string, error) {
+	if subnet == "" {
+		return "", nil
+	}
+	index, ok := domain.TrailingIndex(name)
+	if !ok {
+		return "", nil
+	}
+	if index == 1 {
+		// Index 1 is the bridge gateway on a managed LXD bridge: the -1
+		// container (the permanent baseline) keeps its dynamic DHCP lease.
+		return "", nil
+	}
+	return domain.StaticIPv4(subnet, index)
+}

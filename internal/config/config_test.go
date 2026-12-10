@@ -365,6 +365,14 @@ func TestValidate_SharedPrefixClassesMustSharePoolCap(t *testing.T) {
 	if err := validate(cfg); err == nil {
 		t.Fatal("expected shared-prefix idle-timeout validation error, got nil")
 	}
+
+	// A divergent template mixes base images inside one sequence: reject
+	// it even when caps and timeouts agree.
+	cfg.RunnerClasses[1].IdleTimeout.Duration = cfg.RunnerClasses[0].IdleTimeout.Duration
+	cfg.RunnerClasses[1].Template = "template-three"
+	if err := validate(cfg); err == nil {
+		t.Fatal("expected shared-prefix template validation error, got nil")
+	}
 }
 
 func TestValidate_CITargetMustNotBeAmbiguous(t *testing.T) {
