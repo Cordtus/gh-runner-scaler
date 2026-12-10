@@ -106,7 +106,7 @@ repo = "Cordtus/cosmoclerk"
 prefix = "gh-runner-cosmoclerk"
 labels = "self-hosted,linux,x64,nodev2,docker,runner-class-cac"
 match_labels = ["self-hosted", "linux", "x64", "runner-class-cac"]
-max_auto_runners = 2
+max_auto_runners = 4
 runner_work_dir = "_work"
 template = "gh-runner-template"
 
@@ -116,7 +116,7 @@ repo = "Cordtus/gist-manager"
 prefix = "gh-runner-gist-manager"
 labels = "self-hosted,linux,x64,nodev2,docker,runner-class-cac"
 match_labels = ["self-hosted", "linux", "x64", "runner-class-cac"]
-max_auto_runners = 2
+max_auto_runners = 4
 runner_work_dir = "_work"
 template = "gh-runner-template"
 
@@ -126,7 +126,7 @@ repo = "Cordtus/grpcwebexplorer"
 prefix = "gh-runner-grpcwebexplorer"
 labels = "self-hosted,linux,x64,nodev2,docker,runner-class-cac"
 match_labels = ["self-hosted", "linux", "x64", "runner-class-cac"]
-max_auto_runners = 2
+max_auto_runners = 4
 runner_work_dir = "_work"
 template = "gh-runner-template"
 
@@ -136,7 +136,7 @@ repo = "Cordtus/stickerbot"
 prefix = "gh-runner-stickerbot"
 labels = "self-hosted,linux,x64,nodev2,docker,runner-class-cac"
 match_labels = ["self-hosted", "linux", "x64", "runner-class-cac"]
-max_auto_runners = 2
+max_auto_runners = 4
 runner_work_dir = "_work"
 template = "gh-runner-template"
 
@@ -166,7 +166,7 @@ repo = "Cordtus/qmkui"
 prefix = "gh-runner-qmkui"
 labels = "self-hosted,linux,x64,nodev2,docker,runner-class-qmkui"
 match_labels = ["self-hosted", "linux", "x64", "nodev2", "docker", "runner-class-qmkui"]
-max_auto_runners = 2
+max_auto_runners = 4
 runner_work_dir = "_work"
 template = "gh-runner-template"
 
@@ -176,7 +176,7 @@ repo = "Cordtus/the-downloadooor"
 prefix = "gh-runner-the-downloadooor"
 labels = "self-hosted,linux,x64,nodev2,docker,runner-class-the-downloadooor"
 match_labels = ["self-hosted", "linux", "x64", "nodev2", "docker", "runner-class-the-downloadooor"]
-max_auto_runners = 2
+max_auto_runners = 4
 runner_work_dir = "_work"
 template = "gh-runner-template"
 cache_profile = "node"
