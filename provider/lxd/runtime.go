@@ -182,6 +182,26 @@ func lxdConfigDir() string {
 // CloneFromTemplate creates a new container by copying the stopped template.
 // On ZFS with the template on the same pool, this is a metadata-only clone (~0.4s).
 func (r *Runtime) CloneFromTemplate(ctx context.Context, name string) error {
+	// Resolve the pinned address BEFORE creating the instance: a refusal
+	// (unusable index) must not leave an orphan clone behind.
+	var staticIPv4 string
+	if r.ipv4 != "" {
+		if index, ok := domain.TrailingIndex(name); ok {
+			if index == 1 {
+				// Index 1 is the bridge gateway on a managed LXD bridge:
+				// the -1 container (the permanent baseline) keeps its
+				// dynamic DHCP lease.
+				staticIPv4 = ""
+			} else {
+				ip, err := domain.StaticIPv4(r.ipv4, index)
+				if err != nil {
+					return fmt.Errorf("deriving static address for %s on %s: %w", name, r.ipv4, err)
+				}
+				staticIPv4 = ip
+			}
+		}
+	}
+
 	source, _, err := r.server.GetInstance(r.template)
 	if err != nil {
 		return fmt.Errorf("getting template %s: %w", r.template, err)
@@ -262,24 +282,21 @@ func (r *Runtime) CloneFromTemplate(ctx context.Context, name string) error {
 	}
 
 	// Pin a static address derived from the name's sequence number
-	// (gh-runner-3 on 192.168.99.0/24 -> 192.168.99.3). Names without a
-	// usable index keep the bridge's dynamic DHCP lease.
-	if r.ipv4 != "" {
-		if index, ok := domain.TrailingIndex(name); ok {
-			ip, err := domain.StaticIPv4(r.ipv4, index)
-			if err != nil {
-				return fmt.Errorf("deriving static address for %s on %s: %w", name, r.ipv4, err)
-			}
-			eth0, ok := inst.Devices["eth0"]
-			if !ok {
-				eth0 = map[string]string{"type": "nic", "nictype": "bridged", "name": "eth0"}
-				inst.Devices["eth0"] = eth0
-			}
-			if eth0["ipv4.address"] != ip {
-				eth0["ipv4.address"] = ip
-				inst.Devices["eth0"] = eth0
-				changed = true
-			}
+	// (gh-runner-3 on 192.168.99.0/24 -> 192.168.99.3). Index 1 is the
+	// bridge gateway on a managed LXD bridge and names without an index
+	// (the baseline gh-runner-1, manual containers) keep the dynamic DHCP
+	// lease — StaticIPv4 refuses index 1 by design and cloneWithFreshName
+	// only offers indexes the baseline numbering leaves free.
+	if staticIPv4 != "" {
+		eth0, ok := inst.Devices["eth0"]
+		if !ok {
+			eth0 = map[string]string{"type": "nic", "nictype": "bridged", "name": "eth0"}
+			inst.Devices["eth0"] = eth0
+		}
+		if eth0["ipv4.address"] != staticIPv4 {
+			eth0["ipv4.address"] = staticIPv4
+			inst.Devices["eth0"] = eth0
+			changed = true
 		}
 	}
 
@@ -289,7 +306,7 @@ func (r *Runtime) CloneFromTemplate(ctx context.Context, name string) error {
 			return fmt.Errorf("clearing MAC on %s: %w", name, err)
 		}
 		if err := updateOp.WaitContext(ctx); err != nil {
-			return fmt.Errorf("waiting for MAC clear on %s: %w", name, err)
+			return fmt.Errorf("applying NIC settings on %s (MAC clear, network, static address): %w", name, err)
 		}
 	}
 

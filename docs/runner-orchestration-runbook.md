@@ -26,10 +26,13 @@ Know these windows before you read `journalctl` during a slow scale-up:
   not stale demand.
 - **Post-job teardown windows.** A container that stopped after its job is torn
   down on the next pass (at most one `poll_interval` later). A container still
-  running with a deregistered ephemeral runner waits out the orphan grace
-  (`runnerAvailabilityGrace`, 2 minutes) before teardown, and counts against
-  `max_auto_runners` during that window. Expect up to ~2 minutes between job
-  completion and a freed slot when GitHub-hosted-style teardown is in play.
+  running with no registered runner in the class's target inventory — the
+  normal ephemeral post-job window, or a container owned by another class
+  sharing the prefix — waits out the full `idle_timeout` (15 minutes on
+  nodev2) before the orphan fallback tears it down, and counts against
+  `max_auto_runners` during that window. The runner's own class refreshes the
+  shared last-active stamp while its runner is busy, so a busy runner is
+  never aged out by a sibling class.
 - **Org webhook requirement.** Repo-level hooks deliver `workflow_job` events
   only for that repo. Classes serving many repos want one org webhook on
   `:9876`; the scaler rejects nothing else, so a missing org hook degrades

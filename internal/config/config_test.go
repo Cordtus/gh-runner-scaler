@@ -351,11 +351,19 @@ func TestValidate_SharedPrefixClassesMustSharePoolCap(t *testing.T) {
 		t.Fatalf("expected shared-prefix capacity validation error, got %v", err)
 	}
 
-	// Matching caps share the pool deliberately: one generic overflow
-	// sequence (gh-runner-2, gh-runner-3, ...) across GitHub targets.
+	// Matching caps, timeouts, and templates share the pool deliberately:
+	// one generic overflow sequence (gh-runner-2, gh-runner-3, ...) across
+	// GitHub targets.
 	cfg.RunnerClasses[1].MaxAutoRunners = intPtr(cfg.Scaler.MaxAutoRunners)
+	cfg.RunnerClasses[1].Template = cfg.RunnerClasses[0].Template
 	if err := validate(cfg); err != nil {
 		t.Fatalf("validate shared-prefix pool error = %v", err)
+	}
+
+	// A divergent idle timeout starves the shared lifecycle: reject it.
+	cfg.RunnerClasses[1].IdleTimeout.Duration = cfg.RunnerClasses[0].IdleTimeout.Duration + time.Minute
+	if err := validate(cfg); err == nil {
+		t.Fatal("expected shared-prefix idle-timeout validation error, got nil")
 	}
 }
 

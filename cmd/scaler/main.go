@@ -154,6 +154,21 @@ func wireRunnerGroups(cfg *config.Config, log *slog.Logger) ([]daemon.RunnerGrou
 		return nil, nil, err
 	}
 
+	// Shared-prefix classes form ONE generic pool; they also share one
+	// state store so the busy stamp of a container is refreshed no matter
+	// which class's reconcile sees it. Per-class stores would let a sibling
+	// class age out another target's busy runner and tear it down mid-job.
+	statesByPrefix := make(map[string]iface.StateStore)
+
+	// Every class protects every baseline: a sibling reconciling the shared
+	// prefix must never count another target's permanent runner as overflow.
+	baselineNames := make([]string, 0, len(classes))
+	for _, class := range classes {
+		if class.Baseline && class.BaselineName != "" {
+			baselineNames = append(baselineNames, class.BaselineName)
+		}
+	}
+
 	groups := make([]daemon.RunnerGroup, 0, len(classes))
 	legacyStateDir := len(cfg.RunnerClasses) == 0
 	githubProvidersByOrg := make(map[string]*ghprovider.Provider)
@@ -170,11 +185,15 @@ func wireRunnerGroups(cfg *config.Config, log *slog.Logger) ([]daemon.RunnerGrou
 
 		stateDir := cfg.State.Filesystem.Dir
 		if !legacyStateDir {
-			stateDir = filepath.Join(stateDir, "runner-groups", class.ID)
+			stateDir = filepath.Join(stateDir, "runner-groups", class.Prefix)
 		}
-		state, err := wireState(cfg, stateDir)
-		if err != nil {
-			return nil, nil, fmt.Errorf("runner class %s: %w", class.ID, err)
+		state, ok := statesByPrefix[class.Prefix]
+		if !ok {
+			state, err = wireState(cfg, stateDir)
+			if err != nil {
+				return nil, nil, fmt.Errorf("runner class %s: %w", class.ID, err)
+			}
+			statesByPrefix[class.Prefix] = state
 		}
 
 		classMetrics := wireMetricsBackendForTarget(cfg, class.TargetName())
@@ -197,7 +216,7 @@ func wireRunnerGroups(cfg *config.Config, log *slog.Logger) ([]daemon.RunnerGrou
 				// The baseline joins the protected set automatically: it is
 				// never torn down, even when another class sharing the same
 				// generic prefix reconciles the pool.
-				ProtectedContainers: protectedContainersFor(cfg, class),
+				ProtectedContainers: protectedContainersFor(cfg, class, baselineNames),
 				Observability:       observability,
 			},
 			runtime, cache, ci, state, log.With("runner_group", class.ID),
@@ -222,12 +241,18 @@ func wireRunnerGroups(cfg *config.Config, log *slog.Logger) ([]daemon.RunnerGrou
 }
 
 // protectedContainersFor merges the configured protected containers with the
-// class's baseline name. Protected names are never counted as overflow and
-// never torn down by any class that sees them through a shared prefix.
-func protectedContainersFor(cfg *config.Config, class config.RunnerClass) []string {
+// class's own baseline and every other class's baseline. Protected names are
+// never counted as overflow and never torn down by any class that sees them
+// through a shared prefix.
+func protectedContainersFor(cfg *config.Config, class config.RunnerClass, allBaselines []string) []string {
 	protected := append([]string(nil), cfg.Scaler.ProtectedContainers...)
 	if class.Baseline && class.BaselineName != "" {
 		protected = append(protected, class.BaselineName)
+	}
+	for _, baseline := range allBaselines {
+		if baseline != class.BaselineName {
+			protected = append(protected, baseline)
+		}
 	}
 	return protected
 }
