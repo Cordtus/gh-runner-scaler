@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -73,6 +74,11 @@ func (daemonTestState) Delete(context.Context, string) error                   {
 func (daemonTestState) ListAll(context.Context) (map[string]domain.ContainerState, error) {
 	return nil, nil
 }
+func (daemonTestState) MarkMaterializing(context.Context, string, time.Time) error { return nil }
+func (daemonTestState) GetMaterializing(context.Context, string) (time.Time, error) {
+	return time.Time{}, errors.New("no mark")
+}
+func (daemonTestState) ClearMaterializing(context.Context, string) error { return nil }
 
 type daemonTestCI struct {
 	event *domain.WebhookEvent

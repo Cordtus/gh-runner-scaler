@@ -216,11 +216,12 @@ func (m *mockCache) PruneCache(_ context.Context, _ string, policy domain.CacheP
 type mockState struct {
 	mu        sync.Mutex
 	states    map[string]time.Time
+	marks     map[string]time.Time
 	deleteErr error
 }
 
 func newMockState() *mockState {
-	return &mockState{states: make(map[string]time.Time)}
+	return &mockState{states: make(map[string]time.Time), marks: make(map[string]time.Time)}
 }
 
 func (m *mockState) GetLastActive(_ context.Context, name string) (time.Time, error) {
@@ -254,6 +255,31 @@ func (m *mockState) Delete(_ context.Context, name string) error {
 		return m.deleteErr
 	}
 	delete(m.states, name)
+	delete(m.marks, name)
+	return nil
+}
+
+func (m *mockState) MarkMaterializing(_ context.Context, name string, t time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.marks[name] = t
+	return nil
+}
+
+func (m *mockState) GetMaterializing(_ context.Context, name string) (time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.marks[name]
+	if !ok {
+		return time.Time{}, fmt.Errorf("not found: %s", name)
+	}
+	return t, nil
+}
+
+func (m *mockState) ClearMaterializing(_ context.Context, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.marks, name)
 	return nil
 }
 
@@ -1116,6 +1142,215 @@ func TestReconcile_ScaleUpDoesNotReuseNameDeletedEarlierInSamePass(t *testing.T)
 	}
 	if runtime.containers["auto-1"] != domain.StatusRunning || runtime.containers["auto-2"] != domain.StatusRunning {
 		t.Fatalf("containers = %#v, want auto-1 and auto-2 running", runtime.containers)
+	}
+}
+
+// A stopped container with no provisioning state was never provisioned by
+// this pool: it is a template copy that is still running or expired past
+// its bounded wait. A class that did not create it must not tear it down
+// as "job complete" based on its own bookkeeping (issue #25): with overflow
+// demand it is adopted -- started and registered -- instead.
+func TestReconcileDemand_MaterializingCloneIsAdoptedWhenDemandPersists(t *testing.T) {
+	runtime := newMockRuntime()
+	runtime.containers["auto-2"] = domain.StatusStopped
+	ci := &mockCI{regToken: "test-token", prefix: "auto"}
+	state := newMockState()
+	r := newTestReconciler(runtime, ci, state, nil)
+
+	if err := r.Reconcile(context.Background()); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	if runtime.cloneCalls != 0 {
+		t.Errorf("clone calls = %d, want 0: adopt the finished copy instead of cloning on top of it", runtime.cloneCalls)
+	}
+	if runtime.containers["auto-2"] != domain.StatusRunning {
+		t.Errorf("materializing clone status = %v, want running (adopted)", runtime.containers["auto-2"])
+	}
+	if runtime.startCalls < 1 {
+		t.Error("materializing clone was never started")
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if _, ok := state.states["auto-2"]; !ok {
+		t.Error("adopted clone must be tracked in the (shared) state store")
+	}
+}
+
+// Without overflow demand the materializing clone is deleted cleanly -- not
+// re-cloned and not left behind as "job complete" churn.
+func TestReconcileDemand_MaterializingCloneIsDeletedCleanlyWithoutDemand(t *testing.T) {
+	runtime := newMockRuntime()
+	runtime.containers["auto-2"] = domain.StatusStopped
+	ci := &mockCI{regToken: "test-token", removeToken: "remove-token", prefix: "auto"}
+	state := newMockState()
+	r := newTestReconciler(runtime, ci, state, nil)
+
+	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{}); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	if _, exists := runtime.containers["auto-2"]; exists {
+		t.Error("materializing clone should be deleted when no overflow is needed")
+	}
+	if runtime.cloneCalls != 0 {
+		t.Errorf("clone calls = %d, want 0: a clean delete must not be followed by a fresh clone", runtime.cloneCalls)
+	}
+}
+
+// The bounded clone wait expires fail-closed (PR #18): the scale-up leaves
+// the half-materialized clone behind. A later pass with persistent demand
+// adopts that finished copy instead of stacking another slow template copy
+// on top of it.
+func TestReconcileDemand_ExpiredCloneWaitLeavesMaterializingCloneForAdoption(t *testing.T) {
+	runtime := newMockRuntime()
+	ci := &mockCI{regToken: "test-token", prefix: "auto"}
+	state := newMockState()
+	r := newTestReconciler(runtime, ci, state, nil)
+
+	// Pass 1: the template copy outlives the 5-minute clone wait.
+	runtime.cloneHook = func(name string) error {
+		// Invoked with the mock's lock held: record the half-materialized
+		// clone and fail closed like the bounded wait does.
+		runtime.containers[name] = domain.StatusStopped
+		return errors.New("waiting for copy of " + name + ": timed out after 5m")
+	}
+	_ = r.ReconcileDemand(context.Background(), domain.CapacityDemand{QueuedJobs: 1})
+
+	runtime.mu.Lock()
+	_, exists := runtime.containers["auto-1"]
+	cloneCalls := runtime.cloneCalls
+	runtime.mu.Unlock()
+	if !exists {
+		t.Fatal("expired clone wait must leave the clone behind for a later pass")
+	}
+	if cloneCalls != 1 {
+		t.Fatalf("clone calls after pass 1 = %d, want 1", cloneCalls)
+	}
+	state.mu.Lock()
+	_, tracked := state.states["auto-1"]
+	state.mu.Unlock()
+	if tracked {
+		t.Fatal("an unprovisioned clone must not carry provisioned state")
+	}
+
+	// Pass 2: demand persists, so the finished copy is adopted.
+	runtime.cloneHook = nil
+	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{QueuedJobs: 1}); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	if runtime.cloneCalls != 1 {
+		t.Errorf("clone calls = %d, want 1: no fresh clone on top of a materializing one", runtime.cloneCalls)
+	}
+	if runtime.containers["auto-1"] != domain.StatusRunning {
+		t.Errorf("materializing clone status = %v, want running (adopted)", runtime.containers["auto-1"])
+	}
+}
+
+// Classes sharing one generic prefix share one state store: a sibling class
+// must not tear down a container the pool provisioned for another target
+// based on its own bookkeeping alone (issue #25: five classes each ran
+// scale_down on the same stopped overflow clone within seconds).
+func TestReconcileDemand_SiblingClassCannotScaleDownForeignClone(t *testing.T) {
+	runtime := newMockRuntime()
+	runtime.containers["gh-runner-2"] = domain.StatusStopped
+	sharedState := newMockState()
+	ci := &mockCI{regToken: "test-token", prefix: "gh-runner"}
+
+	owner := newTestReconciler(runtime, ci, sharedState, nil)
+	owner.cfg.Prefix = "gh-runner"
+	sibling := newTestReconciler(runtime, ci, sharedState, nil)
+	sibling.cfg.Prefix = "gh-runner"
+	sibling.cfg.Labels = "sibling"
+
+	// The owner class has queued demand: it adopts the materializing clone.
+	if err := owner.Reconcile(context.Background()); err != nil {
+		t.Fatalf("owner reconcile failed: %v", err)
+	}
+
+	// The sibling class has no demand for its own target: it must leave the
+	// pool-provisioned container alone.
+	if err := sibling.ReconcileDemand(context.Background(), domain.CapacityDemand{}); err != nil {
+		t.Fatalf("sibling reconcile failed: %v", err)
+	}
+
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	status, exists := runtime.containers["gh-runner-2"]
+	if !exists {
+		t.Fatal("sibling class deleted a container the owner class provisioned")
+	}
+	if status != domain.StatusRunning {
+		t.Fatalf("gh-runner-2 status = %v, want running", status)
+	}
+}
+
+// A provisioned container that deregistered and stopped (the normal
+// ephemeral post-job window) is still deleted on the fast path: no
+// materializing mark, provisioning state present.
+func TestReconcileDemand_StoppedPostJobEphemeralIsDeletedFast(t *testing.T) {
+	runtime := newMockRuntime()
+	runtime.containers["auto-2"] = domain.StatusStopped
+	ci := &mockCI{regToken: "test-token", removeToken: "remove-token", prefix: "auto"}
+	state := newMockState()
+	state.states["auto-2"] = time.Now().Add(-time.Minute)
+	r := newTestReconciler(runtime, ci, state, nil)
+
+	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{}); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	if _, exists := runtime.containers["auto-2"]; exists {
+		t.Fatal("post-job ephemeral container should be deleted immediately")
+	}
+}
+
+// The materializing mark (in the shared per-prefix store) is what stands
+// between a finished copy and a demand-less sibling's cleanup: while the
+// mark is fresh -- re-stamped by a class whose demand persists -- the
+// sibling defers; once nobody re-stamps it, the mark ages out and any
+// class deletes the clone cleanly.
+func TestReconcileDemand_MaterializingCloneSurvivesFreshMarkAgesOutStaleMark(t *testing.T) {
+	runtime := newMockRuntime()
+	runtime.containers["gh-runner-2"] = domain.StatusStopped
+	ci := &mockCI{regToken: "test-token", removeToken: "remove-token", prefix: "gh-runner"}
+	state := newMockState()
+	r := newTestReconciler(runtime, ci, state, nil)
+	r.cfg.Prefix = "gh-runner"
+
+	// Fresh mark: a demanding sibling is interested; no demand here, so
+	// the clone must be left alone.
+	if err := state.MarkMaterializing(context.Background(), "gh-runner-2", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{}); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+	if _, exists := runtime.containers["gh-runner-2"]; !exists {
+		t.Fatal("a freshly marked materializing clone was deleted despite recent demand interest")
+	}
+	if runtime.cloneCalls != 0 {
+		t.Errorf("clone calls = %d, want 0", runtime.cloneCalls)
+	}
+
+	// Stale mark: nobody needs the clone anymore; delete it cleanly.
+	if err := state.MarkMaterializing(context.Background(), "gh-runner-2", time.Now().Add(-30*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{}); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+	if _, exists := runtime.containers["gh-runner-2"]; exists {
+		t.Fatal("a stale materializing clone should be deleted when no overflow is needed")
 	}
 }
 

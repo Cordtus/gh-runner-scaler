@@ -2,6 +2,7 @@
 
 | Feature | Contract | Status | Last touched |
 |---|---|---|---|
+| Materializing clone handling | Clones whose template copy outlives the 5-min bound carry a `.materializing` stamp in the shared per-prefix state store; later passes adopt (start+register) them under demand or delete them cleanly after the mark ages out. Stopped containers without provisioning state are never "job complete"-scaled-down. | implemented (PR pending) | 2026-12-10 |
 | Demand-driven scaling daemon | Webhook + poll demand drives ephemeral LXC runner scale up/down | verified | 2026-12-09 |
 | ChartLamp runner class | `runner-class-chartlamp-deploy` class in `deploy/nodev2.config.toml` serves chartlamp-client and chartlamp-server CI on nodev2 | verified | 2026-12-09 |
 | Template toolchain bake | Document-conversion toolchain + native chartlamp postgres 16 inside `gh-runner-template` (snapshot `pre-ci-tools-2026-12-09`) | implemented | 2026-12-09 |

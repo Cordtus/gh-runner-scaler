@@ -103,3 +103,41 @@ func (s *Store) ListAll(_ context.Context) (map[string]domain.ContainerState, er
 func (s *Store) path(name string) string {
 	return filepath.Join(s.dir, name+suffix)
 }
+
+const materializingSuffix = ".materializing"
+
+// MarkMaterializing records the materializing stamp as a timestamp file
+// next to the last-active file.
+func (s *Store) MarkMaterializing(_ context.Context, name string, t time.Time) error {
+	data := []byte(strconv.FormatInt(t.Unix(), 10) + "\n")
+	if err := os.WriteFile(s.materializingPath(name), data, 0o644); err != nil {
+		return fmt.Errorf("writing materializing stamp for %s: %w", name, err)
+	}
+	return nil
+}
+
+// GetMaterializing reads the materializing stamp. An error means the
+// container carries no mark.
+func (s *Store) GetMaterializing(_ context.Context, name string) (time.Time, error) {
+	data, err := os.ReadFile(s.materializingPath(name))
+	if err != nil {
+		return time.Time{}, fmt.Errorf("reading materializing stamp for %s: %w", name, err)
+	}
+	ts, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("parsing materializing stamp for %s: %w", name, err)
+	}
+	return time.Unix(ts, 0), nil
+}
+
+// ClearMaterializing removes the materializing stamp.
+func (s *Store) ClearMaterializing(_ context.Context, name string) error {
+	if err := os.Remove(s.materializingPath(name)); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("clearing materializing stamp for %s: %w", name, err)
+	}
+	return nil
+}
+
+func (s *Store) materializingPath(name string) string {
+	return filepath.Join(s.dir, name+materializingSuffix)
+}

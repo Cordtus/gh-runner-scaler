@@ -18,6 +18,13 @@ import (
 const runnerAvailabilityGrace = 2 * time.Minute
 const runnerInstallDir = "/home/runner/actions-runner/current"
 
+// materializingGrace bounds how long a materializing clone is protected
+// from cleanup after its last demand-interest stamp. It must exceed the
+// bounded template-copy wait (5m) plus a pass's provisioning tail: a pass
+// blocks inside the clone wait and cannot re-stamp its interest during
+// that window.
+const materializingGrace = 15 * time.Minute
+
 // ReconcilerConfig holds the tuning parameters for the reconciler.
 type ReconcilerConfig struct {
 	Prefix         string
@@ -136,6 +143,7 @@ func (r *Reconciler) ReconcileDemand(ctx context.Context, demand domain.Capacity
 	now := time.Now()
 	pass := &reconcilePass{}
 	removed := make(map[string]bool)
+	var materializing []string
 	pendingCapacity := 0
 	handleScaleDown := func(name string) {
 		result := r.scaleDown(ctx, name, runners, pass)
@@ -161,7 +169,29 @@ func (r *Reconciler) ReconcileDemand(ctx context.Context, demand domain.Capacity
 		runner, runnerFound := findRunner(c.Name, runners)
 		switch {
 		case status == domain.StatusStopped:
-			// Ephemeral runner finished its job and stopped.
+			if !runnerFound {
+				// Not registered with this class's target. Provisioning
+				// state decides: a container the pool provisioned and
+				// that has since deregistered is a finished ephemeral
+				// runner (job complete). Without state the container was
+				// never provisioned: a template copy still running or
+				// expired past the bounded clone wait. Tearing that down
+				// as "job complete" lets every class sharing the prefix
+				// race to delete a clone that never started (issue #25).
+				if _, stateErr := r.state.GetLastActive(ctx, c.Name); stateErr != nil {
+					materializing = append(materializing, c.Name)
+					r.log.Info("materializing clone (no provisioning state)",
+						"event_type", "materializing", "action", "detected",
+						"container", c.Name, "runner", c.Name,
+						"detail", "template copy incomplete or expired",
+					)
+					continue
+				}
+			}
+			// Grounded in this class's GitHub state: the container is
+			// registered here (idle or stale-busy flag) and stopped, or
+			// it was provisioned by the pool and has since deregistered.
+			// An ephemeral runner finished its job and stopped.
 			r.log.Info("container stopped (job complete)", "event_type", "scale_down", "action", "eligible", "container", c.Name, "runner", c.Name, "detail", "job complete")
 			handleScaleDown(c.Name)
 
@@ -216,6 +246,48 @@ func (r *Reconciler) ReconcileDemand(ctx context.Context, demand domain.Capacity
 	// (protected names are real containers) while the cap counts managed
 	// overflow only.
 	needed := demand.QueuedJobs - availableOnline - pendingCapacity - baselinePending
+
+	// Materializing clones: adopt them when overflow demand persists --
+	// start and register the finished copy instead of cloning a fresh
+	// container on top of it -- and delete them cleanly once no create op
+	// is running and no class needs them. While a class still needs the
+	// clone it re-stamps the materializing mark, which keeps sibling
+	// classes sharing the prefix from deleting it underneath the adopter.
+	// An adopt/delete attempt against a copy op that is still running
+	// fails harmlessly and is retried next pass; no fresh clone ever
+	// starts on top of an unresolved one, so the churn from issue #25
+	// (clone -> expired wait -> delete -> clone under a new index) cannot
+	// loop.
+	if len(materializing) > 0 {
+		for _, name := range materializing {
+			if needed > 0 {
+				if err := r.state.MarkMaterializing(ctx, name, now); err != nil {
+					r.log.Warn("failed to re-stamp materializing clone", "container", name, "error", err)
+				}
+				if r.adoptMaterializing(ctx, name) {
+					needed--
+				}
+				continue
+			}
+			markedAt, matErr := r.state.GetMaterializing(ctx, name)
+			if matErr == nil && now.Sub(markedAt) < materializingGrace {
+				r.log.Info("deferring materializing clone cleanup (recent demand interest)",
+					"event_type", "materializing", "action", "deferred",
+					"container", name, "runner", name,
+				)
+				continue
+			}
+			handleScaleDown(name)
+		}
+		if needed > 0 {
+			r.log.Info("deferring fresh clones until materializing clones resolve",
+				"event_type", "scale_up", "action", "deferred",
+				"materializing", len(materializing), "needed", needed,
+			)
+			return nil
+		}
+	}
+
 	for needed > 0 && autoCount < r.cfg.MaxAutoRunners {
 		r.log.Info("queued demand requires overflow", "event_type", "scale_up", "action", "requested", "queued_jobs", demand.QueuedJobs, "needed", needed)
 		name, err := r.scaleUp(ctx, filterRemovedContainers(occupancy, removed))
@@ -255,6 +327,25 @@ func (r *Reconciler) scaleUp(ctx context.Context, existing []domain.Container) (
 		return "", err
 	}
 	return name, nil
+}
+
+// adoptMaterializing starts and registers a stopped clone the pool never
+// provisioned: a template copy that finished after the bounded clone wait
+// expired. It reports whether the clone came online. A failed attempt is
+// cleaned up by configureClonedRunner; a copy op that is still running
+// fails the attempt harmlessly and is retried on the next pass.
+func (r *Reconciler) adoptMaterializing(ctx context.Context, name string) bool {
+	r.log.Info("adopting materializing clone", "event_type", "scale_up", "action", "adopting", "container", name, "runner", name)
+	token, err := r.ci.GetRegistrationToken(ctx)
+	if err != nil {
+		r.log.Error("materializing clone adoption failed", "event_type", "scale_up", "action", "failed", "container", name, "runner", name, "error", err)
+		return false
+	}
+	if err := r.configureClonedRunner(ctx, name, token, true); err != nil {
+		r.log.Error("materializing clone adoption failed", "event_type", "scale_up", "action", "failed", "container", name, "runner", name, "error", err)
+		return false
+	}
+	return true
 }
 
 func (r *Reconciler) configureClonedRunner(ctx context.Context, name, token string, ephemeral bool) error {
@@ -341,6 +432,13 @@ func (r *Reconciler) configureClonedRunner(ctx context.Context, name, token stri
 	// Track state.
 	if err := r.state.Create(ctx, name); err != nil {
 		r.log.Warn("failed to create state", "container", name, "error", err)
+	}
+	// Provisioning completed: the container is a normal pool member, not a
+	// materializing clone anymore. Best-effort; a leftover mark on a
+	// provisioned container is ignored by the materializing rules because
+	// provisioning state takes precedence.
+	if err := r.state.ClearMaterializing(ctx, name); err != nil {
+		r.log.Warn("failed to clear materializing stamp", "container", name, "error", err)
 	}
 
 	r.log.Info("scaled up", "event_type", "scale_up", "action", "completed", "container", name, "runner", name)
@@ -441,6 +539,14 @@ func (r *Reconciler) cloneWithFreshName(ctx context.Context, existing []domain.C
 	snapshot := append([]domain.Container(nil), existing...)
 	for attempt := 0; attempt < 3; attempt++ {
 		name := r.nextName(snapshot)
+		// Mark the clone materializing before the copy starts: the mark
+		// (in the shared per-prefix store) stops sibling classes from
+		// tearing the in-flight copy down, and it carries the timestamp
+		// the cleanup grace is measured from. Fail closed: an unmarked
+		// clone would look like a job-complete stopped container.
+		if err := r.state.MarkMaterializing(ctx, name, time.Now()); err != nil {
+			return "", fmt.Errorf("marking clone %s materializing: %w", name, err)
+		}
 		if err := r.runtime.CloneFromTemplate(ctx, name); err != nil {
 			if !isContainerNameConflict(err) {
 				return "", fmt.Errorf("cloning template: %w", err)

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	lxdclient "github.com/canonical/lxd/client"
@@ -25,6 +26,9 @@ type Runtime struct {
 	remote   string // stored for logging; the server connection already targets the remote
 	network  string // managed network to attach runner NICs to; empty inherits template NIC
 	ipv4     string // pool subnet for name-derived static clone addresses; empty = dynamic DHCP
+
+	templateMACOnce   sync.Once
+	cachedTemplateMAC string
 }
 
 // New connects to a local or remote LXD daemon and returns a Runtime.
@@ -184,8 +188,7 @@ func lxdConfigDir() string {
 func (r *Runtime) CloneFromTemplate(ctx context.Context, name string) error {
 	// Resolve the pinned address BEFORE creating the instance: a refusal
 	// (unusable index) must not leave an orphan clone behind.
-	staticIPv4, err := resolveStaticIPv4(r.ipv4, name)
-	if err != nil {
+	if _, err := resolveStaticIPv4(r.ipv4, name); err != nil {
 		return fmt.Errorf("deriving static address for %s on %s: %w", name, r.ipv4, err)
 	}
 
@@ -223,22 +226,39 @@ func (r *Runtime) CloneFromTemplate(ctx context.Context, name string) error {
 		return fmt.Errorf("waiting for copy of %s: timed out after 5m", name)
 	}
 
-	// Clear the inherited MAC address so LXD generates a fresh one.
-	// The MAC lives in volatile config (volatile.eth0.hwaddr), not in
-	// the device config. Without clearing it, LXD refuses to start the
-	// clone ("MAC address already defined on another NIC").
+	// The copy completed after the bounded wait: apply the NIC fixes the
+	// success path would have applied, so a later pass can start the
+	// finished copy (issue #25 adoption path).
+	return r.ensureCloneNIC(ctx, name)
+}
+
+// ensureCloneNIC applies the clone NIC fixes idempotently: clear volatile
+// MAC entries inherited from the template, enforce the managed network on
+// eth0, and pin a static address derived from the name's sequence number.
+// It runs after every template copy and before every start, so a clone
+// whose copy finished after the bounded wait expired (or whose
+// provisioning never completed) can still boot.
+func (r *Runtime) ensureCloneNIC(ctx context.Context, name string) error {
 	inst, etag, err := r.server.GetInstance(name)
 	if err != nil {
-		return fmt.Errorf("getting cloned instance %s: %w", name, err)
+		return fmt.Errorf("getting instance %s: %w", name, err)
 	}
 
 	changed := false
 
-	// Clear volatile MAC entries for all NICs.
-	for key := range inst.Config {
+	// Clear volatile MAC entries for all NICs -- but only the ones inherited
+	// from the template. Without clearing, LXD refuses to start the clone
+	// ("MAC address already defined on another NIC"). LXD generates and
+	// persists a fresh MAC for the clone's own first boot; clearing that
+	// one would churn the address on every subsequent start (the permanent
+	// baseline restarts on repair), so it is kept.
+	templateMAC := r.templateMAC()
+	for key, value := range inst.Config {
 		if strings.HasSuffix(key, ".hwaddr") && strings.HasPrefix(key, "volatile.") {
-			delete(inst.Config, key)
-			changed = true
+			if templateMAC == "" || value == templateMAC {
+				delete(inst.Config, key)
+				changed = true
+			}
 		}
 	}
 
@@ -273,6 +293,10 @@ func (r *Runtime) CloneFromTemplate(ctx context.Context, name string) error {
 	// bridge gateway on a managed LXD bridge: the -1 container keeps its
 	// dynamic DHCP lease, and nextName reserves protected names (the
 	// baseline) so overflow clones only ever get indexes >= 2.
+	staticIPv4, err := resolveStaticIPv4(r.ipv4, name)
+	if err != nil {
+		return fmt.Errorf("deriving static address for %s on %s: %w", name, r.ipv4, err)
+	}
 	if staticIPv4 != "" {
 		eth0, ok := inst.Devices["eth0"]
 		if !ok {
@@ -289,7 +313,7 @@ func (r *Runtime) CloneFromTemplate(ctx context.Context, name string) error {
 	if changed {
 		updateOp, err := r.server.UpdateInstance(name, inst.Writable(), etag)
 		if err != nil {
-			return fmt.Errorf("clearing MAC on %s: %w", name, err)
+			return fmt.Errorf("updating NIC settings on %s: %w", name, err)
 		}
 		if err := updateOp.WaitContext(ctx); err != nil {
 			return fmt.Errorf("applying NIC settings on %s (MAC clear, network, static address): %w", name, err)
@@ -299,8 +323,33 @@ func (r *Runtime) CloneFromTemplate(ctx context.Context, name string) error {
 	return nil
 }
 
-// StartContainer boots a stopped container.
+// templateMAC returns the template's volatile NIC MAC address, cached: a
+// clone inherits exactly this value at copy time. An empty result (template
+// unreachable or no volatile MAC) keeps the clear-unconditionally fallback.
+func (r *Runtime) templateMAC() string {
+	r.templateMACOnce.Do(func() {
+		inst, _, err := r.server.GetInstance(r.template)
+		if err != nil {
+			return
+		}
+		for key, value := range inst.Config {
+			if strings.HasSuffix(key, ".hwaddr") && strings.HasPrefix(key, "volatile.") && value != "" {
+				r.cachedTemplateMAC = value
+				return
+			}
+		}
+	})
+	return r.cachedTemplateMAC
+}
+
+// StartContainer boots a stopped container. Clone NIC fixes are re-applied
+// first: a clone whose template copy finished after the bounded clone wait
+// expired never got them, and a clone still carrying the template's MAC
+// cannot boot while the template defines the same address.
 func (r *Runtime) StartContainer(ctx context.Context, name string) error {
+	if err := r.ensureCloneNIC(ctx, name); err != nil {
+		return fmt.Errorf("preparing NICs on %s before start: %w", name, err)
+	}
 	reqState := api.InstanceStatePut{
 		Action:  "start",
 		Timeout: -1,
