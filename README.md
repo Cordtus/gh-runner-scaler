@@ -638,7 +638,7 @@ target = "/home/runner/.cargo/git"
 
 Runner classes that omit `cache_profile` inherit the top-level `[cache]` settings.
 
-When explicit runner classes are configured, per-runner state is stored below `state.filesystem.dir/runner-groups/<id>/`. Legacy single-class configs continue to use the configured state directory directly.
+When explicit runner classes are configured, per-runner state is stored below `state.filesystem.dir/runner-groups/<prefix>/` — classes sharing a prefix share one store, so a busy stamp refreshed by one class's reconcile is visible to every sibling (the generic-pool safety property). Legacy single-class configs continue to use the configured state directory directly.
 
 #### Webhook: `[webhook]`
 

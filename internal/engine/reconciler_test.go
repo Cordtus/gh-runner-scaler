@@ -1292,6 +1292,33 @@ func TestReconcileDemand_SharedPrefixBusyRunnerSurvivesSiblingPass(t *testing.T)
 	if _, exists := runtime.containers["gh-runner-2"]; !exists {
 		t.Fatal("class B deleted class A's busy runner: the owner's stamp did not survive the sibling pass")
 	}
+
+	// Negative control: the SAME sibling deletes the container when the
+	// shared stamp is stale (nothing refreshed it inside the idle window)
+	// — proving the survival above comes from the owner's refreshed stamp,
+	// not from the sibling being unable to delete.
+	state.states["gh-runner-2"] = time.Now().Add(-10 * time.Minute)
+	if err := rB.ReconcileDemand(context.Background(), domain.CapacityDemand{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := runtime.containers["gh-runner-2"]; exists {
+		t.Fatal("the sibling did not tear down a container with a stale shared stamp")
+	}
+
+	// The owner refreshes the stale stamp again; the sibling then keeps
+	// the runner — the owner's stamp is what stands between a busy runner
+	// and the sibling's orphan fallback.
+	runtime.containers["gh-runner-2"] = domain.StatusRunning
+	state.states["gh-runner-2"] = time.Now().Add(-10 * time.Minute)
+	if err := rA.ReconcileDemand(context.Background(), domain.CapacityDemand{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rB.ReconcileDemand(context.Background(), domain.CapacityDemand{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := runtime.containers["gh-runner-2"]; !exists {
+		t.Fatal("the owner's refreshed stamp did not survive the sibling pass")
+	}
 }
 
 // The baseline repair path must tolerate an already-running container and
@@ -1312,6 +1339,37 @@ func TestReconcileDemand_BaselineRepairKeepsRunningContainer(t *testing.T) {
 	}
 	if _, exists := runtime.containers["primary"]; !exists {
 		t.Fatal("baseline deleted during repair")
+	}
+	// The repair must not attempt the (refused) start on a running
+	// container, and must reinstall the service.
+	if runtime.startCalls != 0 {
+		t.Fatalf("start calls during repair = %d, want 0 (container already running)", runtime.startCalls)
+	}
+	reinstalled := false
+	for _, cmd := range runtime.execCalls {
+		if len(cmd) == 3 && cmd[0] == "bash" && cmd[1] == "-c" &&
+			cmd[2] == "cd "+runnerInstallDir+" && ./svc.sh install runner && ./svc.sh start" {
+			reinstalled = true
+		}
+	}
+	if !reinstalled {
+		t.Fatalf("exec calls = %#v, want an in-place service reinstall", runtime.execCalls)
+	}
+}
+
+// A failed provisioning step on a FRESH overflow clone must clean it up:
+// the failed clone is deleted (unlike the baseline, which survives).
+func TestScaleUp_FailedFreshCloneIsDeleted(t *testing.T) {
+	runtime := newMockRuntime()
+	runtime.execErr = errors.New("config.sh failed")
+	ci := &mockCI{regToken: "test-token", prefix: "auto"}
+	r := newTestReconciler(runtime, ci, newMockState(), nil)
+
+	// ReconcileDemand logs and swallows scale-up failures (the demand is
+	// retried on the next pass); the clone must still be gone.
+	_ = r.ReconcileDemand(context.Background(), domain.CapacityDemand{QueuedJobs: 1})
+	if _, exists := runtime.containers["auto-1"]; exists {
+		t.Fatal("the failed fresh clone was not cleaned up")
 	}
 }
 
