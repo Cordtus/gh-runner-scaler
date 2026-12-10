@@ -21,12 +21,15 @@ type mockRuntime struct {
 	listCalls               int
 	statusCalls             int
 	cloneCalls              int
+	startCalls              int
+	stopCalls               int
 	requireServiceUninstall bool
 	serviceInstalled        bool
 	cloneHook               func(name string) error
 	execHook                func(cmd []string) error
 	statusErr               map[string]error
 	cloneErr                error
+	startErr                error
 	execErr                 error
 	stopErr                 error
 	deleteErr               error
@@ -58,6 +61,10 @@ func (m *mockRuntime) CloneFromTemplate(_ context.Context, name string) error {
 func (m *mockRuntime) StartContainer(_ context.Context, name string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.startCalls++
+	if m.startErr != nil {
+		return m.startErr
+	}
 	m.containers[name] = domain.StatusRunning
 	return nil
 }
@@ -65,6 +72,7 @@ func (m *mockRuntime) StartContainer(_ context.Context, name string) error {
 func (m *mockRuntime) StopContainer(_ context.Context, name string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.stopCalls++
 	if m.stopErr != nil {
 		return m.stopErr
 	}
@@ -1236,5 +1244,117 @@ func TestNextName_SkipsBaselineNumbering(t *testing.T) {
 	existing = append(existing, domain.Container{Name: "gh-runner-2"})
 	if got := r.nextName(existing); got != "gh-runner-3" {
 		t.Fatalf("nextName = %q, want gh-runner-3", got)
+	}
+}
+
+// A shared-prefix pool: two classes, separate GitHub targets, one state
+// store (as wireRunnerGroups builds it). The sibling never sees the
+// runner in its own target's inventory, so the ONLY thing standing
+// between the container and the orphan fallback is the last-active stamp
+// the owner class refreshes while the runner is busy. With the shared
+// store the sibling reads that fresh stamp and skips; with per-class
+// stores (the old wiring) the sibling writes its own stamp once, nobody
+// refreshes it, and every overflow runner dies at idle_timeout.
+//
+// The test asserts the observable contract: a stamp the owner refreshed
+// inside the idle window survives the sibling's pass.
+func TestReconcileDemand_SharedPrefixBusyRunnerSurvivesSiblingPass(t *testing.T) {
+	runtime := newMockRuntime()
+	runtime.containers["gh-runner-2"] = domain.StatusRunning
+	classA := &mockCI{
+		runners:  []domain.Runner{{ID: 1, Name: "gh-runner-2", Busy: true, Status: "online", Labels: []string{"self-hosted"}}},
+		regToken: "test-token",
+		prefix:   "gh-runner",
+	}
+	classB := &mockCI{
+		runners:     []domain.Runner{{ID: 2, Name: "other-target-runner", Busy: false, Status: "online", Labels: []string{"self-hosted"}}},
+		regToken:    "test-token",
+		removeToken: "remove-token",
+		prefix:      "gh-runner",
+	}
+	// One shared state store for both classes (same prefix), the shape
+	// wireRunnerGroups builds for shared prefixes.
+	state := newMockState()
+	rA := newTestReconciler(runtime, classA, state, nil)
+	rA.cfg.Prefix = "gh-runner"
+	rB := newTestReconciler(runtime, classB, state, nil)
+	rB.cfg.Prefix = "gh-runner"
+
+	// The owner's pass refreshes the stamp while the runner is busy.
+	if err := rA.ReconcileDemand(context.Background(), domain.CapacityDemand{}); err != nil {
+		t.Fatal(err)
+	}
+	// The sibling's pass runs right after (30 s poll cadence): the stamp
+	// the owner just refreshed is well inside the idle window.
+	if err := rB.ReconcileDemand(context.Background(), domain.CapacityDemand{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := runtime.containers["gh-runner-2"]; !exists {
+		t.Fatal("class B deleted class A's busy runner: the owner's stamp did not survive the sibling pass")
+	}
+}
+
+// The baseline repair path must tolerate an already-running container and
+// must keep the baseline alive when any provisioning step fails.
+func TestReconcileDemand_BaselineRepairKeepsRunningContainer(t *testing.T) {
+	runtime := newMockRuntime()
+	runtime.containers["primary"] = domain.StatusRunning
+	runtime.startErr = errors.New("The instance is already running")
+	ci := &mockCI{regToken: "test-token", prefix: "auto"}
+	state := newMockState()
+	state.states["primary"] = time.Now().Add(-time.Hour)
+	r := newTestReconciler(runtime, ci, state, nil)
+	r.cfg.Baseline = true
+	r.cfg.BaselineName = "primary"
+
+	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{}); err != nil {
+		t.Fatalf("repair failed on a running baseline: %v", err)
+	}
+	if _, exists := runtime.containers["primary"]; !exists {
+		t.Fatal("baseline deleted during repair")
+	}
+}
+
+// A failed config step during the in-place baseline repair must never
+// delete or stop the baseline container.
+func TestReconcileDemand_BaselineRepairFailureKeepsBaseline(t *testing.T) {
+	runtime := newMockRuntime()
+	runtime.containers["primary"] = domain.StatusRunning
+	runtime.execErr = errors.New("config.sh failed")
+	ci := &mockCI{regToken: "test-token", prefix: "auto"}
+	state := newMockState()
+	state.states["primary"] = time.Now().Add(-time.Hour)
+	r := newTestReconciler(runtime, ci, state, nil)
+	r.cfg.Baseline = true
+	r.cfg.BaselineName = "primary"
+
+	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{}); err != nil {
+		t.Fatalf("repair error must surface, got: %v", err)
+	}
+	if _, exists := runtime.containers["primary"]; !exists {
+		t.Fatal("baseline deleted after a failed repair step")
+	}
+	if runtime.stopCalls > 0 {
+		t.Fatalf("baseline was stopped %d times during repair", runtime.stopCalls)
+	}
+}
+
+// Unnumbered containers inside the shared prefix namespace are
+// operator-built; the scaler never manages them even without an explicit
+// protected_containers entry.
+func TestReconcileDemand_UnnumberedContainersAreNeverManaged(t *testing.T) {
+	runtime := newMockRuntime()
+	runtime.containers["gh-runner"] = domain.StatusRunning
+	ci := &mockCI{regToken: "test-token", removeToken: "remove-token", prefix: "gh-runner"}
+	state := newMockState()
+	state.states["gh-runner"] = time.Now().Add(-24 * time.Hour)
+	r := newTestReconciler(runtime, ci, state, nil)
+	r.cfg.Prefix = "gh-runner"
+
+	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := runtime.containers["gh-runner"]; !exists {
+		t.Fatal("unnumbered container was managed by the scaler")
 	}
 }

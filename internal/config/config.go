@@ -400,13 +400,23 @@ func validate(cfg *Config) error {
 		return fmt.Errorf("only one runner class may enable baseline")
 	}
 	// Classes sharing a prefix share one overflow pool: they must agree on
-	// its capacity or the smallest cap starves the whole namespace.
+	// its capacity AND its lifecycle so no sibling ages the pool out.
 	poolCaps := make(map[string]int)
+	poolIdle := make(map[string]time.Duration)
+	poolTemplates := make(map[string]string)
 	for _, class := range classes {
 		if previous, exists := poolCaps[class.Prefix]; exists && previous != class.MaxAutoRunners {
 			return fmt.Errorf("runner classes sharing prefix %s must declare the same max_auto_runners (%d vs %d on %s)", class.Prefix, previous, class.MaxAutoRunners, class.ID)
 		}
+		if previous, exists := poolIdle[class.Prefix]; exists && previous != class.IdleTimeout {
+			return fmt.Errorf("runner classes sharing prefix %s must declare the same idle_timeout (%v vs %v on %s)", class.Prefix, previous, class.IdleTimeout, class.ID)
+		}
+		if previous, exists := poolTemplates[class.Prefix]; exists && previous != class.Template {
+			return fmt.Errorf("runner classes sharing prefix %s must declare the same template (%q vs %q on %s)", class.Prefix, previous, class.Template, class.ID)
+		}
 		poolCaps[class.Prefix] = class.MaxAutoRunners
+		poolIdle[class.Prefix] = class.IdleTimeout
+		poolTemplates[class.Prefix] = class.Template
 	}
 	// The baseline container may live inside a class's managed prefix (a
 	// generic pool names the permanent runner gh-runner-1 under prefix

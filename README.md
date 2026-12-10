@@ -207,7 +207,10 @@ is pruned on the shared 24-hour stamp while it is idle.
 **Scale-down** handles four cases in priority order:
 
 1. Stopped containers -- ephemeral job complete, immediate cleanup
-2. Running containers with no registered runner -- orphaned, immediate cleanup
+2. Running containers with no registered runner in the class's target --
+   orphaned after the full `idle_timeout` (a sibling class sharing the
+   prefix leaves the container to its owner, whose stamp stays fresh
+   while busy)
 3. Running, registered, busy -- refresh last-active timestamp
 4. Running, registered, idle past `idle_timeout` -- teardown
 

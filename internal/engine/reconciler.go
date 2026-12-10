@@ -224,7 +224,6 @@ func (r *Reconciler) ReconcileDemand(ctx context.Context, demand domain.Capacity
 			break
 		}
 		occupancy = append(occupancy, domain.Container{Name: name, Status: domain.StatusRunning})
-		containers = append(containers, domain.Container{Name: name, Status: domain.StatusRunning})
 		// The clone may have reused a name freed by a scale-down earlier in
 		// this pass. Un-remove it so later scale-ups in the same pass see it
 		// in `existing` and pick the next free name instead of colliding.
@@ -261,6 +260,16 @@ func (r *Reconciler) scaleUp(ctx context.Context, existing []domain.Container) (
 func (r *Reconciler) configureClonedRunner(ctx context.Context, name, token string, ephemeral bool) error {
 	r.log.Info("scaling up", "event_type", "scale_up", "action", "started", "container", name, "runner", name)
 
+	// The permanent baseline is repaired in place and must survive any
+	// failed provisioning step: never delete or stop it on the failure
+	// paths below. Fresh clones keep the cleanup.
+	cleanup := func(attemptStop bool) error {
+		if r.cfg.Baseline && name == r.cfg.BaselineName {
+			return nil
+		}
+		return r.cleanupFailedScaleUp(ctx, name, attemptStop)
+	}
+
 	// Attach cache volume (optional).
 	if r.cache != nil && r.cfg.CacheEnabled {
 		if err := r.cache.AttachCache(ctx, name); err != nil {
@@ -269,9 +278,13 @@ func (r *Reconciler) configureClonedRunner(ctx context.Context, name, token stri
 		}
 	}
 
-	// Start container.
-	if err := r.runtime.StartContainer(ctx, name); err != nil {
-		return r.scaleUpFailure(name, "starting container", err, r.cleanupFailedScaleUp(ctx, name, false))
+	// Start container. A running instance (the in-place baseline repair)
+	// is already booted — starting it again is a LXD error.
+	status, statusErr := r.runtime.GetContainerStatus(ctx, name)
+	if statusErr == nil && status != domain.StatusRunning {
+		if err := r.runtime.StartContainer(ctx, name); err != nil {
+			return r.scaleUpFailure(name, "starting container", err, cleanup(false))
+		}
 	}
 
 	// Wait for boot.
@@ -284,7 +297,7 @@ func (r *Reconciler) configureClonedRunner(ctx context.Context, name, token stri
 		timeout = 90 * time.Second
 	}
 	if err := r.runtime.WaitForReady(ctx, name, readyCheck, timeout); err != nil {
-		return r.scaleUpFailure(name, "container not ready", err, r.cleanupFailedScaleUp(ctx, name, true))
+		return r.scaleUpFailure(name, "container not ready", err, cleanup(true))
 	}
 
 	// Setup cache symlinks (optional).
@@ -308,7 +321,7 @@ func (r *Reconciler) configureClonedRunner(ctx context.Context, name, token stri
 		),
 	}
 	if _, err := r.runtime.ExecCommand(ctx, name, configCmd); err != nil {
-		return r.scaleUpFailure(name, "runner config failed", err, r.cleanupFailedScaleUp(ctx, name, true))
+		return r.scaleUpFailure(name, "runner config failed", err, cleanup(true))
 	}
 	if r.cfg.Observability != nil {
 		if err := r.cfg.Observability.Prepare(ctx, name); err != nil {
@@ -319,7 +332,7 @@ func (r *Reconciler) configureClonedRunner(ctx context.Context, name, token stri
 	// Install and start the runner service.
 	svcCmd := []string{"bash", "-c", "cd " + runnerInstallDir + " && ./svc.sh install runner && ./svc.sh start"}
 	if _, err := r.runtime.ExecCommand(ctx, name, svcCmd); err != nil {
-		return r.scaleUpFailure(name, "runner service start failed", err, r.cleanupFailedScaleUp(ctx, name, true))
+		return r.scaleUpFailure(name, "runner service start failed", err, cleanup(true))
 	}
 
 	// Track state.
@@ -345,6 +358,11 @@ func (r *Reconciler) ensureBaseline(ctx context.Context, runners []domain.Runner
 			continue
 		}
 		if runner.Status == "online" {
+			// Keep the baseline's stamp fresh so the availability grace in
+			// the offline path never reasons from a stale timestamp.
+			if err := r.state.SetLastActive(ctx, r.cfg.BaselineName, time.Now()); err != nil {
+				r.log.Warn("failed to refresh baseline state", "container", r.cfg.BaselineName, "error", err)
+			}
 			if !runner.Busy && r.cache != nil && r.cfg.CacheEnabled {
 				// Opportunistic garbage cleanup on the permanent runner.
 				// The prune keeps its own interval stamp inside /cache, so
@@ -429,8 +447,10 @@ func (r *Reconciler) cloneWithFreshName(ctx context.Context, existing []domain.C
 			if listErr != nil {
 				return "", fmt.Errorf("cloning template: %w (refreshing names: %v)", err, listErr)
 			}
-			latest = managedContainers(latest, r.cfg)
-			if len(latest) >= r.cfg.MaxAutoRunners {
+			// The cap counts managed overflow only, but the name snapshot
+			// keeps the full occupancy: nextName must still see protected
+			// containers or it re-offers their names.
+			if len(managedContainers(latest, r.cfg)) >= r.cfg.MaxAutoRunners {
 				return "", fmt.Errorf("cloning template: max auto runners reached during concurrent scale-up")
 			}
 
@@ -444,15 +464,17 @@ func (r *Reconciler) cloneWithFreshName(ctx context.Context, existing []domain.C
 }
 
 // managedContainers filters a prefix listing down to the containers the
-// reconciler manages: the baseline container, the template, and any
-// explicitly protected containers are not overflow capacity.
+// reconciler manages: the baseline container, the template, configured
+// protected containers, and any name without a numeric suffix (the scaler
+// only ever creates <prefix>-N; unnumbered containers inside the prefix's
+// namespace are operator-built and are never capacity nor teardown targets).
 func managedContainers(containers []domain.Container, cfg ReconcilerConfig) []domain.Container {
-	if !hasProtectedNames(cfg) {
-		return containers
-	}
 	managed := make([]domain.Container, 0, len(containers))
 	for _, c := range containers {
 		if isProtectedName(c.Name, cfg) {
+			continue
+		}
+		if _, ok := domain.TrailingIndex(c.Name); !ok {
 			continue
 		}
 		managed = append(managed, c)
@@ -476,10 +498,6 @@ func isProtectedName(name string, cfg ReconcilerConfig) bool {
 		}
 	}
 	return false
-}
-
-func hasProtectedNames(cfg ReconcilerConfig) bool {
-	return cfg.Template != "" || (cfg.Baseline && cfg.BaselineName != "") || len(cfg.ProtectedContainers) > 0
 }
 
 // scaleDown tears down a container with belt-and-suspenders deregistration.
