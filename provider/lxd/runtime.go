@@ -197,9 +197,23 @@ func (r *Runtime) CloneFromTemplate(ctx context.Context, name string) error {
 		return fmt.Errorf("copying template to %s: %w", name, err)
 	}
 
-	// CopyInstance returns a RemoteOperation; use Wait (not WaitContext).
-	if err := op.Wait(); err != nil {
-		return fmt.Errorf("waiting for copy of %s: %w", name, err)
+	// Bounded wait: a wedged LXD copy op must not hold the reconcile pass
+	// indefinitely (observed 2026-12-10: the second same-pass clone sat in a
+	// RUNNING "Creating instance" op for ~10 minutes and froze the whole
+	// daemon loop — every other runtime op already bounds its wait). The
+	// scale-up fails closed; the next pass retries the clone. RemoteOperation
+	// has no cancellable wait, so Wait leaks a goroutine until the op truly
+	// finishes — bounded by LXD resolving it.
+	waitErr := make(chan error, 1)
+	go func() { waitErr <- op.Wait() }()
+	select {
+	case err := <-waitErr:
+		if err != nil {
+			return fmt.Errorf("waiting for copy of %s: %w", name, err)
+		}
+	case <-time.After(5 * time.Minute):
+		_ = op.CancelTarget()
+		return fmt.Errorf("waiting for copy of %s: timed out after 5m", name)
 	}
 
 	// Clear the inherited MAC address so LXD generates a fresh one.
