@@ -158,7 +158,10 @@ func wireRunnerGroups(cfg *config.Config, log *slog.Logger) ([]daemon.RunnerGrou
 	// state store so the busy stamp of a container is refreshed no matter
 	// which class's reconcile sees it. Per-class stores would let a sibling
 	// class age out another target's busy runner and tear it down mid-job.
-	statesByPrefix := make(map[string]iface.StateStore)
+	statesByPrefix, err := wireGroupStates(cfg, classes)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	// Every class protects every baseline: a sibling reconciling the shared
 	// prefix must never count another target's permanent runner as overflow.
@@ -170,7 +173,6 @@ func wireRunnerGroups(cfg *config.Config, log *slog.Logger) ([]daemon.RunnerGrou
 	}
 
 	groups := make([]daemon.RunnerGroup, 0, len(classes))
-	legacyStateDir := len(cfg.RunnerClasses) == 0
 	githubProvidersByOrg := make(map[string]*ghprovider.Provider)
 	for _, class := range classes {
 		runtime, cache, err := wireRuntimeAndCache(cfg, class)
@@ -183,18 +185,7 @@ func wireRunnerGroups(cfg *config.Config, log *slog.Logger) ([]daemon.RunnerGrou
 			return nil, nil, fmt.Errorf("runner class %s: %w", class.ID, err)
 		}
 
-		stateDir := cfg.State.Filesystem.Dir
-		if !legacyStateDir {
-			stateDir = filepath.Join(stateDir, "runner-groups", class.Prefix)
-		}
-		state, ok := statesByPrefix[class.Prefix]
-		if !ok {
-			state, err = wireState(cfg, stateDir)
-			if err != nil {
-				return nil, nil, fmt.Errorf("runner class %s: %w", class.ID, err)
-			}
-			statesByPrefix[class.Prefix] = state
-		}
+		state := statesByPrefix[class.Prefix]
 
 		classMetrics := wireMetricsBackendForTarget(cfg, class.TargetName())
 		var observability *runnerobs.Bootstrapper
@@ -345,6 +336,31 @@ func daemonMetricsTarget(classes []config.RunnerClass) string {
 		}
 	}
 	return target
+}
+
+// wireGroupStates creates one state store per runner-class prefix: classes
+// sharing a prefix share ONE store so busy stamps and provisioning state
+// cross class boundaries (per-class stores let a sibling age out another
+// target's runner). With no [[runner_classes]] the legacy single pool keeps
+// using the base state dir directly.
+func wireGroupStates(cfg *config.Config, classes []config.RunnerClass) (map[string]iface.StateStore, error) {
+	statesByPrefix := make(map[string]iface.StateStore, len(classes))
+	legacyStateDir := len(cfg.RunnerClasses) == 0
+	for _, class := range classes {
+		if _, ok := statesByPrefix[class.Prefix]; ok {
+			continue
+		}
+		dir := cfg.State.Filesystem.Dir
+		if !legacyStateDir {
+			dir = filepath.Join(dir, "runner-groups", class.Prefix)
+		}
+		state, err := wireState(cfg, dir)
+		if err != nil {
+			return nil, fmt.Errorf("runner class %s state: %w", class.ID, err)
+		}
+		statesByPrefix[class.Prefix] = state
+	}
+	return statesByPrefix, nil
 }
 
 func wireState(cfg *config.Config, stateDir string) (iface.StateStore, error) {

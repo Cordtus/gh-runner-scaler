@@ -95,3 +95,42 @@ func TestProtectedContainersFor_IncludesAllBaselines(t *testing.T) {
 		t.Fatalf("sibling protected = %v, want the owner's baseline gh-runner-1", siblingProtected)
 	}
 }
+
+// Classes sharing a prefix must share ONE state store (AGENTS.md:
+// per-group state lives under <state>/runner-groups/<prefix>/) so busy
+// stamps and provisioning state cross class boundaries. Regression lock
+// for the shared-generic-pool design; per-class stores let a sibling
+// class age out another target's runner (issue #25).
+func TestWireGroupStates_SharesOneStorePerPrefix(t *testing.T) {
+	cfg := &config.Config{
+		State:         config.StateConfig{Provider: "filesystem", Filesystem: config.FilesystemState{Dir: t.TempDir()}},
+		RunnerClasses: []config.RunnerClassConfig{{ID: "chartlamp", Org: "chartlamp", Prefix: "gh-runner"}},
+	}
+	classes := []config.RunnerClass{
+		{ID: "chartlamp", Org: "chartlamp", Prefix: "gh-runner"},
+		{ID: "cacminbot", Org: "cac-group", Prefix: "gh-runner"},
+		{ID: "other", Org: "other", Prefix: "other-runner"},
+	}
+
+	stores, err := wireGroupStates(cfg, classes)
+	if err != nil {
+		t.Fatalf("wireGroupStates failed: %v", err)
+	}
+
+	if len(stores) != 2 {
+		t.Fatalf("state stores = %d entries, want 2 (one per prefix)", len(stores))
+	}
+	shared, ok := stores["gh-runner"]
+	if !ok {
+		t.Fatal("no state store for the shared gh-runner prefix")
+	}
+	if stores["gh-runner"] != shared {
+		t.Fatal("classes sharing the gh-runner prefix got separate state stores")
+	}
+	if _, ok := stores["other-runner"]; !ok {
+		t.Fatal("no state store for the other-runner prefix")
+	}
+	if stores["other-runner"] == shared {
+		t.Fatal("different prefixes must not share a state store")
+	}
+}
