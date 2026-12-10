@@ -1060,6 +1060,45 @@ func TestScaleUp_RetriesAfterContainerNameConflict(t *testing.T) {
 	}
 }
 
+func TestReconcile_ScaleUpDoesNotReuseNameDeletedEarlierInSamePass(t *testing.T) {
+	runtime := newMockRuntime()
+	// A post-job stopped container is deleted in the scale-down half of the
+	// pass; the freed name must not be re-picked by a later scale-up in the
+	// same pass (it would collide with the just-cloned instance).
+	runtime.containers["auto-1"] = domain.StatusStopped
+	conflicts := 0
+	runtime.cloneHook = func(name string) error {
+		if _, exists := runtime.containers[name]; exists {
+			conflicts++
+			return errors.New("Failed creating instance record: Instance already exists")
+		}
+		return nil
+	}
+
+	ci := &mockCI{regToken: "test-token", removeToken: "remove-token", prefix: "auto"}
+	state := newMockState()
+	state.states["auto-1"] = time.Now()
+
+	r := newTestReconciler(runtime, ci, state, nil)
+	r.cfg.MaxAutoRunners = 2
+
+	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{QueuedJobs: 2}); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	if conflicts != 0 {
+		t.Fatalf("got %d clone name conflicts within one pass, want 0", conflicts)
+	}
+	if runtime.cloneCalls != 2 {
+		t.Fatalf("clone calls = %d, want 2 (one per scaled-up runner)", runtime.cloneCalls)
+	}
+	if runtime.containers["auto-1"] != domain.StatusRunning || runtime.containers["auto-2"] != domain.StatusRunning {
+		t.Fatalf("containers = %#v, want auto-1 and auto-2 running", runtime.containers)
+	}
+}
+
 func TestBuildSnapshot(t *testing.T) {
 	runners := []domain.Runner{
 		{ID: 1, Name: "permanent", Busy: true, Status: "online"},

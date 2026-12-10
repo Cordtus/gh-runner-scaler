@@ -207,6 +207,10 @@ func (r *Reconciler) ReconcileDemand(ctx context.Context, demand domain.Capacity
 			break
 		}
 		containers = append(containers, domain.Container{Name: name, Status: domain.StatusRunning})
+		// The clone may have reused a name freed by a scale-down earlier in
+		// this pass. Un-remove it so later scale-ups in the same pass see it
+		// in `existing` and pick the next free name instead of colliding.
+		delete(removed, name)
 		autoCount++
 		needed--
 	}
