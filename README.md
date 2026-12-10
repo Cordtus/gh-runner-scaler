@@ -125,38 +125,31 @@ See [Grafana + Loki](#grafana--loki-optional) for datasource details.
 
 ## Nodev2 Targets
 
-The checked-in nodev2 target config lives at `deploy/nodev2.config.toml` and
-serves two account shapes:
+The nodev2 host runs ONE generic runner pool: `gh-runner` (hand-maintained
+management container, never touched by the scaler), `gh-runner-1` (the
+permanent always-running baseline for the ChartLamp target), and a shared
+overflow sequence `gh-runner-2`, `gh-runner-3`, ... capped at 6 with a
+15-minute idle teardown. Every runner shares the management container's
+bridge (`ghactbr0`), one cache volume (`pool9/runner-cache`), and a
+sequence-derived static IPv4 (`gh-runner-2` -> `192.168.99.2`).
 
-- **`CAC-Group` (organization)** -- one org-scoped catch-all class
-  (`cac-group`) with the `runner-class-cac` label set. Org-level runners give
-  every repo in the org a shared pool, so a single class covers all of them.
-- **`Cordtus` (personal account)** -- GitHub does not offer an owner-wide
-  runner pool for personal repositories, so each repo gets its own repo-scoped
-  class. To keep the setup catch-all in spirit, the `cordtus-*` classes
-  (`bmntpoolslist`, `cosmoclerk`, `gist-manager`, `grpcwebexplorer`,
-  `stickerbot`, `the-queriooor`) all reuse the same `runner-class-cac` label
-  and the default cache profile, so any workflow on those repos can route with
-  a single label instead of a per-repo one.
-- **Specialized classes** -- `gh-runner-scaler`, `the-clearooor`, `qmkui`,
-  `the-downloadooor`, and poolbet's `node` / `node-foundry` / `node-browser`
-  (the Node.js, Node.js-plus-Foundry, and Node.js-plus-Playwright cache
-  profiles, with `node` keeping the persistent `gh-runner-primary` baseline)
-  exist only because their toolchain, isolation, or cache needs differ from the
-  catch-all.
+The live config is **host-local** at `/etc/gh-runner-scaler/config.toml` and
+is deliberately not tracked in this repository — it describes host topology
+and must survive operator edits. Per-target registration classes exist only
+because GitHub does not offer one owner-wide runner pool per personal
+account: one org-scoped class covers `CAC-Group` and `ChartLamp`, and each
+`Cordtus/*` repository that runs Actions gets a repo-scoped class. All
+classes share the same prefix, capacity, template, cache, and network, so
+they form one pool; the legacy per-target labels stay registered so existing
+workflows keep routing, while new workflows only need the base labels:
 
-The rule: reuse the workload labels and cache profiles whenever they fit; add
-a new class only when its toolchain, resource, isolation, or cache needs
-materially differ. The repository name is never part of the routing label --
-GitHub routes jobs onto runners by labels alone.
-
-The live service reads `/etc/gh-runner-scaler/config.toml`; after changing the
-tracked nodev2 config, install it to that path and restart
-`gh-runner-scaler.service`.
-
-```bash
-GH_RUNNER_SCALER_CONFIG_SOURCE=deploy/nodev2.config.toml ./deploy/update-server.sh
+```yaml
+runs-on: [self-hosted, linux, x64, nodev2, docker]
 ```
+
+To change the pool shape, edit `/etc/gh-runner-scaler/config.toml` on the
+host and restart `gh-runner-scaler.service`. Deploys rebuild and restart the
+daemon but never overwrite the live config.
 
 ## Architecture
 
@@ -763,16 +756,20 @@ scripts, and restarts the service (see [Quickstart](#quickstart)):
 ./deploy/update-server.sh
 ```
 
-To install the tracked nodev2 config instead of the repo checkout's `config.toml`:
+To replace the live config from a file (rare; the live config is host-local
+and operator-owned):
 
 ```bash
-GH_RUNNER_SCALER_CONFIG_SOURCE=deploy/nodev2.config.toml ./deploy/update-server.sh
+GH_RUNNER_SCALER_CONFIG_SOURCE=/path/to/new-config.toml ./deploy/update-server.sh
 ```
 
 `update-server.sh` requires a Go toolchain on the host because it builds from
 the checked-out source. It refuses to run before `/etc/gh-runner-scaler/config.toml`
 and `/etc/gh-runner-scaler/env` both exist (unless the repo `config.toml` exists
-and the live config is missing, in which case it installs that once).
+and the live config is missing, in which case it installs that once). The live
+config is host-local and is never overwritten by a deploy; pass
+`GH_RUNNER_SCALER_CONFIG_SOURCE=<path>` only when you deliberately want to
+replace it from a file.
 
 Manual equivalent (any host, e.g. building elsewhere and copying the binary):
 
