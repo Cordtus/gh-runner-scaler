@@ -604,7 +604,9 @@ func TestScaleDown_StoppedContainer(t *testing.T) {
 	if _, ok := state.states["auto-1"]; ok {
 		t.Error("state should have been cleaned up")
 	}
-	if runtime.statusCalls != 1 {
+	// Two lookups: the reconcile's status refresh plus the scale-down's own
+	// re-check before skipping in-container cleanup.
+	if runtime.statusCalls != 2 {
 		t.Fatalf("expected listed stopped status to be refreshed before deletion, got %d lookups", runtime.statusCalls)
 	}
 }
@@ -645,7 +647,10 @@ func TestReconcile_RefreshesContainerStatusesBeforeScaleUpCapacityDecision(t *te
 
 func TestReconcile_ReplacesDeletedContainerDespiteBestEffortScaleDownErrors(t *testing.T) {
 	runtime := newMockRuntime()
-	runtime.containers["auto-1"] = domain.StatusStopped
+	// Best-effort exec errors only occur while the container is running (a
+	// self-stopped container skips in-container cleanup entirely), so the
+	// failure is simulated on a running, idle-past-timeout runner.
+	runtime.containers["auto-1"] = domain.StatusRunning
 	failedFirstCleanupCommand := false
 	runtime.execHook = func(cmd []string) error {
 		if !failedFirstCleanupCommand {
@@ -656,13 +661,16 @@ func TestReconcile_ReplacesDeletedContainerDespiteBestEffortScaleDownErrors(t *t
 	}
 
 	ci := &mockCI{
-		runners:     []domain.Runner{{ID: 1, Name: "auto-1", Busy: false, Status: "offline"}},
+		// The runner stays "offline" so AvailableRunnerCountForLabels keeps
+		// reporting zero and the deleted container is replaced by demand.
+		runners:     []domain.Runner{{ID: 1, Name: "auto-1", Busy: false, Status: "offline", Labels: []string{"self-hosted"}}},
 		regToken:    "test-token",
 		removeToken: "remove-token",
 		prefix:      "auto",
 	}
 	state := newMockState()
-	state.states["auto-1"] = time.Now()
+	// Idle far past the timeout so the reconcile scales the idle runner down.
+	state.states["auto-1"] = time.Now().Add(-10 * time.Minute)
 
 	r := newTestReconciler(runtime, ci, state, nil)
 	r.cfg.MaxAutoRunners = 1
@@ -967,20 +975,22 @@ func TestScaleDown_ReturnsCleanupErrors(t *testing.T) {
 
 func TestReconcile_CachesRemoveTokenAcrossScaleDownsInOnePass(t *testing.T) {
 	runtime := newMockRuntime()
-	runtime.containers["auto-1"] = domain.StatusStopped
-	runtime.containers["auto-2"] = domain.StatusStopped
+	// The remove token is only fetched on the in-container cleanup path, so
+	// both containers must be running idle runners past the idle timeout.
+	runtime.containers["auto-1"] = domain.StatusRunning
+	runtime.containers["auto-2"] = domain.StatusRunning
 
 	ci := &mockCI{
 		runners: []domain.Runner{
-			{ID: 1, Name: "auto-1", Busy: false, Status: "offline"},
-			{ID: 2, Name: "auto-2", Busy: false, Status: "offline"},
+			{ID: 1, Name: "auto-1", Busy: false, Status: "online", Labels: []string{"self-hosted"}},
+			{ID: 2, Name: "auto-2", Busy: false, Status: "online", Labels: []string{"self-hosted"}},
 		},
 		removeToken: "remove-token",
 		prefix:      "auto",
 	}
 	state := newMockState()
-	state.states["auto-1"] = time.Now()
-	state.states["auto-2"] = time.Now()
+	state.states["auto-1"] = time.Now().Add(-10 * time.Minute)
+	state.states["auto-2"] = time.Now().Add(-10 * time.Minute)
 
 	r := newTestReconciler(runtime, ci, state, nil)
 	if err := r.Reconcile(context.Background()); err != nil {
