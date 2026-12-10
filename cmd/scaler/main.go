@@ -193,7 +193,12 @@ func wireRunnerGroups(cfg *config.Config, log *slog.Logger) ([]daemon.RunnerGrou
 				RunnerWorkDir:  class.RunnerWorkDir,
 				CacheEnabled:   class.Cache.Enabled,
 				CachePrune:     config.CachePrunePolicyFor(class.Cache),
-				Observability:  observability,
+				Template:       class.Template,
+				// The baseline joins the protected set automatically: it is
+				// never torn down, even when another class sharing the same
+				// generic prefix reconciles the pool.
+				ProtectedContainers: protectedContainersFor(cfg, class),
+				Observability:       observability,
 			},
 			runtime, cache, ci, state, log.With("runner_group", class.ID),
 		)
@@ -216,6 +221,17 @@ func wireRunnerGroups(cfg *config.Config, log *slog.Logger) ([]daemon.RunnerGrou
 	return groups, wireMetricsBackendForTarget(cfg, daemonMetricsTarget(classes)), nil
 }
 
+// protectedContainersFor merges the configured protected containers with the
+// class's baseline name. Protected names are never counted as overflow and
+// never torn down by any class that sees them through a shared prefix.
+func protectedContainersFor(cfg *config.Config, class config.RunnerClass) []string {
+	protected := append([]string(nil), cfg.Scaler.ProtectedContainers...)
+	if class.Baseline && class.BaselineName != "" {
+		protected = append(protected, class.BaselineName)
+	}
+	return protected
+}
+
 func wireRuntimeAndCache(cfg *config.Config, class config.RunnerClass) (iface.ContainerRuntime, iface.CacheManager, error) {
 	var runtime iface.ContainerRuntime
 	switch cfg.Container.Provider {
@@ -228,6 +244,7 @@ func wireRuntimeAndCache(cfg *config.Config, class config.RunnerClass) (iface.Co
 			cfg.Container.LXD.RemoteKey,
 			class.Template,
 			cfg.Container.LXD.Network,
+			cfg.Container.LXD.IPv4Subnet,
 		)
 		if err != nil {
 			return nil, nil, fmt.Errorf("lxd runtime: %w", err)

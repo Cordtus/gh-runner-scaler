@@ -20,6 +20,18 @@ demand. It is the combination of five choices:
 | Cache profile | `cache_profile` | The persistent ZFS volumes shared across all clones of the class |
 | Capacity | `max_auto_runners`, `baseline`, `idle_timeout` | How many runners, whether one stays warm, how fast idle ones are torn down |
 
+**The generic-pool pattern (nodev2).** When every workload can share one
+template and one cache volume, give all classes the SAME `prefix` and the
+same `max_auto_runners`. The overflow namespace is then one shared sequence
+(`gh-runner-2`, `gh-runner-3`, ...) with one shared capacity cap, no matter
+which GitHub target triggered the scale-up, and every class declares the
+permanent runner through `baseline = true` on exactly one of them
+(`baseline_name` may live inside the shared prefix: `gh-runner-1`). Names
+without a number inside the prefix — the management container
+(`protected_containers`) and the template — are never managed. Clone
+addresses can follow the sequence via `[container.lxd] ipv4_subnet`
+(`gh-runner-2` -> `192.168.99.2`).
+
 GitHub routes a job onto a self-hosted runner when every label in the job's
 `runs-on` is present on the runner. This is a **superset match**, not an exact
 match. So a distinct class label routes precisely:
@@ -197,6 +209,11 @@ For a persistent baseline (an org's busiest pool that every push hits), add
 strictly on-demand.
 
 ## Common mistakes
+
+- **Per-repo runner names.** Unique prefixes per class (`gh-runner-chartlamp-1`,
+  `gh-runner-scaler-1`) fragment the pool and make the fleet unreadable. Share
+  one generic prefix and one sequence unless a workload truly needs its own
+  template or cache volume.
 
 - **One giant class for everything.** If jobs can share a template and cache
   profile, one class is fine; if they cannot, splitting is cheaper than

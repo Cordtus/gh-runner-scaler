@@ -29,9 +29,16 @@ type ReconcilerConfig struct {
 	RunnerWorkDir  string
 	CacheEnabled   bool
 	CachePrune     domain.CachePrunePolicy
-	ReadyCheck     []string      // command to poll inside container (e.g. ["test", "-f", "/home/runner/config.sh"])
-	ReadyTimeout   time.Duration // max wait for container boot
-	Observability  *runnerobs.Bootstrapper
+	// Template is the container name clones come from. When the pool uses a
+	// generic prefix the template's name shares that prefix; the scaler must
+	// never manage it.
+	Template string
+	// ProtectedContainers names the scaler must never count as overflow or
+	// tear down: hand-maintained management containers and the template.
+	ProtectedContainers []string
+	ReadyCheck          []string      // command to poll inside container (e.g. ["test", "-f", "/home/runner/config.sh"])
+	ReadyTimeout        time.Duration // max wait for container boot
+	Observability       *runnerobs.Bootstrapper
 }
 
 // Reconciler implements the scale-up/scale-down decision loop.
@@ -110,11 +117,16 @@ func (r *Reconciler) ReconcileDemand(ctx context.Context, demand domain.Capacity
 		"auto", snap.Auto, "permanent", snap.Permanent, "available_online", availableOnline,
 	)
 
-	// 3. List auto-scaled containers from runtime.
-	containers, err := r.runtime.ListContainers(ctx, r.cfg.Prefix)
+	// 3. List auto-scaled containers from runtime. Protected containers
+	// (the permanent baseline, the template, hand-built management
+	// containers) are excluded from capacity math and scale-down, but they
+	// stay in the occupancy view: overflow names must never collide with
+	// them when the pool shares one generic prefix.
+	occupancy, err := r.runtime.ListContainers(ctx, r.cfg.Prefix)
 	if err != nil {
 		return fmt.Errorf("listing containers: %w", err)
 	}
+	containers := managedContainers(occupancy, r.cfg)
 	autoCount := len(containers)
 	if availableOnline == 0 {
 		containers = r.refreshContainerStatuses(ctx, containers)
@@ -157,19 +169,22 @@ func (r *Reconciler) ReconcileDemand(ctx context.Context, demand domain.Capacity
 			r.state.SetLastActive(ctx, c.Name, now)
 
 		case !runnerFound:
-			// Container is running but has no registered runner. For ephemeral
-			// runners this is the normal post-job state (the runner deregisters
-			// itself after completing), so tearing down immediately can cancel a
-			// just-finished job before GitHub records it as completed. Give the
-			// container a grace period since it was last active before treating it
-			// as orphaned. Genuinely orphaned containers (crashed scaler, failed
-			// config.sh, manual intervention) are still cleaned up after the grace.
+			// Container is running but has no registered runner in this
+			// class's target. Two legitimate states reach this branch:
+			// the normal ephemeral post-job window (the runner deregisters
+			// itself before the container stops) and — with a shared generic
+			// prefix — a container owned by another class's GitHub target.
+			// Both are resolved by the runner's OWN class or by the job
+			// lifecycle well before idle_timeout, so the orphan fallback
+			// waits the full idle timeout before cleaning up. Earlier
+			// teardown could delete a container whose job was just starting
+			// on a foreign target.
 			lastActive, err := r.state.GetLastActive(ctx, c.Name)
 			if err != nil {
 				r.state.SetLastActive(ctx, c.Name, now)
 				lastActive = now
 			}
-			if now.Sub(lastActive) < r.pendingAvailabilityGrace() {
+			if now.Sub(lastActive) < r.cfg.IdleTimeout {
 				continue
 			}
 			r.log.Info("orphaned container (no registered runner)", "event_type", "scale_down", "action", "eligible", "container", c.Name, "runner", c.Name, "detail", "orphaned container")
@@ -197,15 +212,18 @@ func (r *Reconciler) ReconcileDemand(ctx context.Context, demand domain.Capacity
 	}
 
 	// 5. Scale up only when persisted queued demand exceeds idle and
-	// provisioning capacity.
+	// provisioning capacity. Name picking uses the full occupancy view
+	// (protected names are real containers) while the cap counts managed
+	// overflow only.
 	needed := demand.QueuedJobs - availableOnline - pendingCapacity - baselinePending
 	for needed > 0 && autoCount < r.cfg.MaxAutoRunners {
 		r.log.Info("queued demand requires overflow", "event_type", "scale_up", "action", "requested", "queued_jobs", demand.QueuedJobs, "needed", needed)
-		name, err := r.scaleUp(ctx, filterRemovedContainers(containers, removed))
+		name, err := r.scaleUp(ctx, filterRemovedContainers(occupancy, removed))
 		if err != nil {
 			r.log.Error("scale-up failed", "event_type", "scale_up", "action", "failed", "error", err)
 			break
 		}
+		occupancy = append(occupancy, domain.Container{Name: name, Status: domain.StatusRunning})
 		containers = append(containers, domain.Container{Name: name, Status: domain.StatusRunning})
 		// The clone may have reused a name freed by a scale-down earlier in
 		// this pass. Un-remove it so later scale-ups in the same pass see it
@@ -313,6 +331,11 @@ func (r *Reconciler) configureClonedRunner(ctx context.Context, name, token stri
 	return nil
 }
 
+// ensureBaseline keeps the permanent runner alive. The baseline container is
+// NEVER deleted: it is re-registered in place when its runner goes offline,
+// started when it is stopped, and cloned from the template only when no
+// container exists. Cache garbage on the baseline is pruned on the same
+// 24-hour stamp the overflow clones use, but only while the runner is idle.
 func (r *Reconciler) ensureBaseline(ctx context.Context, runners []domain.Runner) (int, error) {
 	if strings.TrimSpace(r.cfg.BaselineName) == "" {
 		return 0, errors.New("baseline name is required")
@@ -322,40 +345,63 @@ func (r *Reconciler) ensureBaseline(ctx context.Context, runners []domain.Runner
 			continue
 		}
 		if runner.Status == "online" {
+			if !runner.Busy && r.cache != nil && r.cfg.CacheEnabled {
+				// Opportunistic garbage cleanup on the permanent runner.
+				// The prune keeps its own interval stamp inside /cache, so
+				// this only does real work at most once per interval.
+				if err := r.cache.PruneCache(ctx, r.cfg.BaselineName, r.cfg.CachePrune); err != nil {
+					r.log.Warn("baseline cache prune failed", "container", r.cfg.BaselineName, "error", err)
+				}
+			}
 			return 0, nil
 		}
 	}
 
-	containers, err := r.runtime.ListContainers(ctx, r.cfg.BaselineName)
+	status, err := r.runtime.GetContainerStatus(ctx, r.cfg.BaselineName)
 	if err != nil {
-		return 0, fmt.Errorf("listing baseline container: %w", err)
-	}
-	for _, container := range containers {
-		if container.Name != r.cfg.BaselineName {
-			continue
+		if !isInstanceNotFound(err) {
+			return 0, fmt.Errorf("checking baseline container: %w", err)
 		}
-		if container.Status == domain.StatusRunning {
-			lastActive, stateErr := r.state.GetLastActive(ctx, container.Name)
-			if stateErr != nil {
-				if err := r.state.SetLastActive(ctx, container.Name, time.Now()); err != nil {
-					r.log.Warn("failed to initialize baseline state", "container", container.Name, "error", err)
-				}
-				return 1, nil
-			}
-			if time.Since(lastActive) < r.pendingAvailabilityGrace() {
-				return 1, nil
-			}
+		// No container yet: clone one from the template. This is the only
+		// path that ever creates the baseline.
+		r.suspendRunnerInventoryCache()
+		token, err := r.ci.GetRegistrationToken(ctx)
+		if err != nil {
+			r.resumeRunnerInventoryCache()
+			return 0, fmt.Errorf("getting baseline registration token: %w", err)
 		}
-
-		result := r.scaleDown(ctx, container.Name, runners, &reconcilePass{})
-		if result.err != nil {
-			r.log.Warn("stale baseline cleanup encountered errors", "container", container.Name, "error", result.err)
+		defer r.resumeRunnerInventoryCache()
+		if err := r.runtime.CloneFromTemplate(ctx, r.cfg.BaselineName); err != nil {
+			return 0, fmt.Errorf("cloning baseline template: %w", err)
 		}
-		if !result.deleted {
-			return 0, fmt.Errorf("stale baseline %s could not be deleted", container.Name)
+		if err := r.configureClonedRunner(ctx, r.cfg.BaselineName, token, false); err != nil {
+			return 0, err
 		}
+		r.log.Info("baseline ready", "event_type", "baseline", "action", "completed", "container", r.cfg.BaselineName)
+		return 1, nil
 	}
 
+	if status == domain.StatusRunning {
+		// A running baseline whose runner is offline may still be finishing
+		// lifecycle work (deregistration after a job). Give it the same
+		// grace the overflow path uses before touching the registration.
+		lastActive, stateErr := r.state.GetLastActive(ctx, r.cfg.BaselineName)
+		if stateErr != nil {
+			if err := r.state.SetLastActive(ctx, r.cfg.BaselineName, time.Now()); err != nil {
+				r.log.Warn("failed to initialize baseline state", "container", r.cfg.BaselineName, "error", err)
+			}
+			return 1, nil
+		}
+		if time.Since(lastActive) < r.pendingAvailabilityGrace() {
+			return 1, nil
+		}
+	} else if err := r.runtime.StartContainer(ctx, r.cfg.BaselineName); err != nil {
+		return 0, fmt.Errorf("starting baseline container: %w", err)
+	}
+
+	// Re-register the runner INSIDE the existing container. The baseline is
+	// never deleted, so this is an in-place repair: a fresh registration
+	// token plus config.sh --replace (non-ephemeral), then the service.
 	r.suspendRunnerInventoryCache()
 	token, err := r.ci.GetRegistrationToken(ctx)
 	if err != nil {
@@ -363,13 +409,10 @@ func (r *Reconciler) ensureBaseline(ctx context.Context, runners []domain.Runner
 		return 0, fmt.Errorf("getting baseline registration token: %w", err)
 	}
 	defer r.resumeRunnerInventoryCache()
-	if err := r.runtime.CloneFromTemplate(ctx, r.cfg.BaselineName); err != nil {
-		return 0, fmt.Errorf("cloning baseline template: %w", err)
-	}
 	if err := r.configureClonedRunner(ctx, r.cfg.BaselineName, token, false); err != nil {
 		return 0, err
 	}
-	r.log.Info("baseline ready", "event_type", "baseline", "action", "completed", "container", r.cfg.BaselineName)
+	r.log.Info("baseline re-registered in place", "event_type", "baseline", "action", "completed", "container", r.cfg.BaselineName)
 	return 1, nil
 }
 
@@ -386,6 +429,7 @@ func (r *Reconciler) cloneWithFreshName(ctx context.Context, existing []domain.C
 			if listErr != nil {
 				return "", fmt.Errorf("cloning template: %w (refreshing names: %v)", err, listErr)
 			}
+			latest = managedContainers(latest, r.cfg)
 			if len(latest) >= r.cfg.MaxAutoRunners {
 				return "", fmt.Errorf("cloning template: max auto runners reached during concurrent scale-up")
 			}
@@ -397,6 +441,45 @@ func (r *Reconciler) cloneWithFreshName(ctx context.Context, existing []domain.C
 		return name, nil
 	}
 	return "", fmt.Errorf("cloning template: exhausted unique name retries")
+}
+
+// managedContainers filters a prefix listing down to the containers the
+// reconciler manages: the baseline container, the template, and any
+// explicitly protected containers are not overflow capacity.
+func managedContainers(containers []domain.Container, cfg ReconcilerConfig) []domain.Container {
+	if !hasProtectedNames(cfg) {
+		return containers
+	}
+	managed := make([]domain.Container, 0, len(containers))
+	for _, c := range containers {
+		if isProtectedName(c.Name, cfg) {
+			continue
+		}
+		managed = append(managed, c)
+	}
+	return managed
+}
+
+// isProtectedName reports whether a container is out of the scaler's
+// lifecycle: the permanent baseline, the template, and configured
+// protected containers (hand-maintained management containers).
+func isProtectedName(name string, cfg ReconcilerConfig) bool {
+	if cfg.Template != "" && name == cfg.Template {
+		return true
+	}
+	if cfg.Baseline && name == cfg.BaselineName {
+		return true
+	}
+	for _, protected := range cfg.ProtectedContainers {
+		if name == protected {
+			return true
+		}
+	}
+	return false
+}
+
+func hasProtectedNames(cfg ReconcilerConfig) bool {
+	return cfg.Template != "" || (cfg.Baseline && cfg.BaselineName != "") || len(cfg.ProtectedContainers) > 0
 }
 
 // scaleDown tears down a container with belt-and-suspenders deregistration.
@@ -548,6 +631,16 @@ func isContainerNameConflict(err error) bool {
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "already exists") || strings.Contains(msg, "conflict")
+}
+
+// isInstanceNotFound reports whether a runtime lookup failed because the
+// container does not exist (LXD returns 404-shaped errors here).
+func isInstanceNotFound(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "not found") || strings.Contains(msg, "does not exist")
 }
 
 // buildSnapshot computes aggregate runner statistics.

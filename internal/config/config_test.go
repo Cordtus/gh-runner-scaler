@@ -80,15 +80,14 @@ func TestValidate_AllowsOneBaselineAndRejectsTwo(t *testing.T) {
 	}
 }
 
-func TestValidate_RejectsBaselineInsideManagedPrefix(t *testing.T) {
+func TestValidate_AllowsBaselineInsideManagedPrefix(t *testing.T) {
 	cfg := validConfig()
 	cfg.RunnerClasses = []RunnerClassConfig{{
-		ID: "node", Repo: "Cordtus/poolbet", Prefix: "gh-runner-node",
-		Baseline: true, BaselineName: "gh-runner-node-primary",
+		ID: "node", Repo: "Cordtus/poolbet", Prefix: "gh-runner",
+		Baseline: true, BaselineName: "gh-runner-1",
 	}}
-	err := validate(cfg)
-	if err == nil {
-		t.Fatalf("validate baseline name error = %v", err)
+	if err := validate(cfg); err != nil {
+		t.Fatalf("validate generic-pool baseline error = %v", err)
 	}
 }
 
@@ -337,16 +336,25 @@ func TestRunnerClassConfigs_BlankMatchLabelsFallBackToRunnerLabels(t *testing.T)
 	}
 }
 
-func TestValidate_RunnerClassPrefixesMustBeUnique(t *testing.T) {
+func intPtr(v int) *int { return &v }
+
+func TestValidate_SharedPrefixClassesMustSharePoolCap(t *testing.T) {
 	cfg := validConfig()
 	cfg.RunnerClasses = []RunnerClassConfig{
 		{ID: "one", Prefix: "auto-one", Template: "template-one"},
-		{ID: "two", Prefix: "auto-one", Template: "template-two"},
+		{ID: "two", Prefix: "auto-one", Template: "template-two", MaxAutoRunners: intPtr(3)},
 	}
 
 	err := validate(cfg)
 	if err == nil {
-		t.Fatalf("expected duplicate prefix validation error, got %v", err)
+		t.Fatalf("expected shared-prefix capacity validation error, got %v", err)
+	}
+
+	// Matching caps share the pool deliberately: one generic overflow
+	// sequence (gh-runner-2, gh-runner-3, ...) across GitHub targets.
+	cfg.RunnerClasses[1].MaxAutoRunners = intPtr(cfg.Scaler.MaxAutoRunners)
+	if err := validate(cfg); err != nil {
+		t.Fatalf("validate shared-prefix pool error = %v", err)
 	}
 }
 

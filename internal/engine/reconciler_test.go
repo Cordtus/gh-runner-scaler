@@ -323,7 +323,7 @@ func TestReconcileDemand_MaintainsBaselineWithoutCreatingOverflow(t *testing.T) 
 	}
 }
 
-func TestReconcileDemand_ReplacesBaselineThatNeverRegistered(t *testing.T) {
+func TestReconcileDemand_ReRegistersBaselineInPlace(t *testing.T) {
 	runtime := newMockRuntime()
 	runtime.containers["primary"] = domain.StatusRunning
 	ci := &mockCI{regToken: "test-token", removeToken: "remove-token", prefix: "auto"}
@@ -336,11 +336,23 @@ func TestReconcileDemand_ReplacesBaselineThatNeverRegistered(t *testing.T) {
 	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{}); err != nil {
 		t.Fatal(err)
 	}
-	if runtime.cloneCalls != 1 {
-		t.Fatalf("baseline clone calls = %d, want one replacement", runtime.cloneCalls)
+	// The baseline container is never deleted or re-cloned: the runner is
+	// re-registered in place with a fresh token and a restarted service.
+	if runtime.cloneCalls != 0 {
+		t.Fatalf("baseline clone calls = %d, want 0 (in-place re-registration)", runtime.cloneCalls)
 	}
 	if runtime.containers["primary"] != domain.StatusRunning {
-		t.Fatalf("baseline status = %v, want running replacement", runtime.containers["primary"])
+		t.Fatalf("baseline status = %v, want running (never deleted)", runtime.containers["primary"])
+	}
+	replaced := false
+	for _, cmd := range runtime.execCalls {
+		if len(cmd) == 3 && cmd[0] == "bash" && cmd[1] == "-c" &&
+			cmd[2] == "cd "+runnerInstallDir+" && ./svc.sh install runner && ./svc.sh start" {
+			replaced = true
+		}
+	}
+	if !replaced {
+		t.Fatalf("exec calls = %#v, want an in-place service reinstall", runtime.execCalls)
 	}
 }
 
@@ -1140,5 +1152,89 @@ func TestAvailableRunnerCountForLabels(t *testing.T) {
 	got := AvailableRunnerCountForLabels(runners, "self-hosted,linux,runner-class-target")
 	if got != 1 {
 		t.Fatalf("AvailableRunnerCountForLabels = %d, want 1", got)
+	}
+}
+
+// A generic pool names every overflow runner from one sequence
+// (gh-runner-2, gh-runner-3, ...). Protected names that share the prefix
+// (the management container gh-runner, the template, the baseline) must
+// never be counted as overflow or torn down.
+func TestReconcileDemand_GenericPoolProtectsBaselineTemplateAndManagement(t *testing.T) {
+	runtime := newMockRuntime()
+	runtime.containers["gh-runner"] = domain.StatusRunning
+	runtime.containers["gh-runner-template"] = domain.StatusStopped
+	runtime.containers["gh-runner-1"] = domain.StatusRunning
+	ci := &mockCI{regToken: "test-token", removeToken: "remove-token", prefix: "gh-runner"}
+	state := newMockState()
+	state.states["gh-runner"] = time.Now().Add(-24 * time.Hour)
+	r := newTestReconciler(runtime, ci, state, nil)
+	r.cfg.Prefix = "gh-runner"
+	r.cfg.Template = "gh-runner-template"
+	r.cfg.ProtectedContainers = []string{"gh-runner"}
+	r.cfg.Baseline = true
+	r.cfg.BaselineName = "gh-runner-1"
+	r.cfg.MaxAutoRunners = 3
+
+	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := runtime.containers["gh-runner"]; !exists {
+		t.Fatal("the management container gh-runner was deleted by scale-down")
+	}
+	if _, exists := runtime.containers["gh-runner-template"]; !exists {
+		t.Fatal("the template container was deleted by scale-down")
+	}
+	if _, exists := runtime.containers["gh-runner-1"]; !exists {
+		t.Fatal("the baseline container was deleted by scale-down")
+	}
+
+	// Two queued jobs spawn overflow from the next free name, counting
+	// neither the protected containers nor the baseline toward the cap.
+	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{QueuedJobs: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := runtime.containers["gh-runner-2"]; !exists {
+		t.Fatalf("containers = %#v, want overflow starting at gh-runner-2", runtime.containers)
+	}
+}
+
+// The baseline runner going offline re-registers it in place, never via a
+// delete + re-clone, even when it lives inside the shared prefix.
+func TestReconcileDemand_NeverDeletesBaselineContainer(t *testing.T) {
+	runtime := newMockRuntime()
+	runtime.containers["gh-runner-1"] = domain.StatusStopped
+	ci := &mockCI{regToken: "test-token", prefix: "gh-runner"}
+	state := newMockState()
+	r := newTestReconciler(runtime, ci, state, nil)
+	r.cfg.Baseline = true
+	r.cfg.BaselineName = "gh-runner-1"
+
+	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{}); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.cloneCalls != 0 {
+		t.Fatalf("clone calls = %d, want 0 (baseline started, not re-cloned)", runtime.cloneCalls)
+	}
+	if runtime.containers["gh-runner-1"] != domain.StatusRunning {
+		t.Fatalf("baseline status = %v, want running", runtime.containers["gh-runner-1"])
+	}
+}
+
+// Overflow names pick the first free slot after the baseline: with
+// gh-runner-1 present the first overflow clone is gh-runner-2.
+func TestNextName_SkipsBaselineNumbering(t *testing.T) {
+	r := newTestReconciler(newMockRuntime(), &mockCI{prefix: "gh-runner"}, newMockState(), nil)
+	r.cfg.Prefix = "gh-runner"
+	existing := []domain.Container{
+		{Name: "gh-runner"},
+		{Name: "gh-runner-template"},
+		{Name: "gh-runner-1"},
+	}
+	if got := r.nextName(existing); got != "gh-runner-2" {
+		t.Fatalf("nextName = %q, want gh-runner-2", got)
+	}
+	existing = append(existing, domain.Container{Name: "gh-runner-2"})
+	if got := r.nextName(existing); got != "gh-runner-3" {
+		t.Fatalf("nextName = %q, want gh-runner-3", got)
 	}
 }

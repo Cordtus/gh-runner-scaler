@@ -2,7 +2,14 @@
 // No package in domain/ imports from provider/ or engine/.
 package domain
 
-import "time"
+import (
+	"encoding/binary"
+	"fmt"
+	"net/netip"
+	"strconv"
+	"strings"
+	"time"
+)
 
 // CachePrunePolicy controls opportunistic cleanup of shared cache paths.
 type CachePrunePolicy struct {
@@ -247,4 +254,63 @@ type LogEntry struct {
 	RunAttempt int               `json:"run_attempt,omitempty"`
 	Error      string            `json:"error,omitempty"`
 	Attributes map[string]string `json:"attributes,omitempty"`
+}
+
+// TrailingIndex returns the numeric suffix of a runner container name
+// (gh-runner-3 -> 3, true). Names without one (the management container
+// gh-runner, the template) get (0, false).
+func TrailingIndex(name string) (int, bool) {
+	for i := len(name); i > 0; i-- {
+		c := name[i-1]
+		if c < '0' || c > '9' {
+			if i == len(name) {
+				return 0, false
+			}
+			digits := name[i:]
+			if len(digits) > 1 && digits[0] == '0' {
+				// Keep leading-zero forms unusable so gh-runner-02 and
+				// gh-runner-2 cannot silently alias one address.
+				return 0, false
+			}
+			n, err := strconv.Atoi(digits)
+			if err != nil || n <= 0 {
+				return 0, false
+			}
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+// StaticIPv4 derives the static address for a clone from the pool subnet
+// and the number in the container's name: gh-runner-2 on 192.168.99.0/24
+// becomes 192.168.99.2. Index 1 is never assigned: it is the bridge
+// gateway on a standard LXD managed bridge, so the permanent baseline
+// container keeps its dynamic lease. Index 0 (the network address) and
+// the last address (broadcast) are likewise refused, as is any index
+// outside the subnet.
+func StaticIPv4(subnet string, index int) (string, error) {
+	prefix, err := netip.ParsePrefix(strings.TrimSpace(subnet))
+	if err != nil {
+		return "", fmt.Errorf("parsing subnet %q: %w", subnet, err)
+	}
+	base := prefix.Masked().Addr()
+	if !base.Is4() {
+		return "", fmt.Errorf("subnet %q is not IPv4", subnet)
+	}
+	bits, _ := base.MarshalBinary()
+	first := binary.BigEndian.Uint32(bits)
+	hostMask := ^uint32(0) >> prefix.Bits()
+	last := first | hostMask
+	if index < 2 || index > int(last-first)-1 {
+		return "", fmt.Errorf("index %d is outside the usable clone range of %s (2..%d)", index, subnet, last-first-1)
+	}
+	out := make([]byte, 4)
+	addr := first + uint32(index)
+	binary.BigEndian.PutUint32(out, addr)
+	ip, ok := netip.AddrFromSlice(out)
+	if !ok {
+		return "", fmt.Errorf("index %d does not map into %s", index, subnet)
+	}
+	return ip.String(), nil
 }

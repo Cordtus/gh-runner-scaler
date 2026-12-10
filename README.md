@@ -205,6 +205,12 @@ clone template -> start -> wait for boot (90s max)
   -> [runs one job] -> container stops -> scaler cleanup
 ```
 
+The optional baseline (`baseline = true`, `baseline_name`) is the exception:
+it registers non-ephemerally, stays up indefinitely, and is repaired in
+place (started and re-registered) when its runner goes offline — never
+deleted and never re-cloned while the container exists. Cache garbage on it
+is pruned on the shared 24-hour stamp while it is idle.
+
 **Scale-down** handles four cases in priority order:
 
 1. Stopped containers -- ephemeral job complete, immediate cleanup
@@ -454,12 +460,13 @@ cp config.example.toml config.toml
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `prefix` | `gh-runner-auto` | Container name prefix for auto-scaled runners |
+| `prefix` | `gh-runner-auto` | Container name prefix for auto-scaled runners. Share one prefix across classes for a single generic overflow sequence; a `baseline_name` inside the prefix (`gh-runner-1` under `gh-runner`) names the permanent runner |
 | `max_auto_runners` | `6` | Max ephemeral containers |
 | `idle_timeout` | `300s` | Idle time before teardown |
 | `poll_interval` | `30s` | How often the reconciler checks state |
 | `labels` | `self-hosted,linux,x64` | Runner labels (comma-separated) |
 | `runner_work_dir` | `_work` | Working directory passed to `config.sh` |
+| `protected_containers` | | Container names the scaler never counts as overflow and never deletes (hand-maintained management containers; the template and the baseline are protected automatically) |
 
 #### Container
 
@@ -477,6 +484,8 @@ cp config.example.toml config.toml
 | `remote_url` | | Direct HTTPS URL (alternative to named remote) |
 | `remote_cert` | | TLS client cert path (if not using standard LXD config) |
 | `remote_key` | | TLS client key path |
+| `network` | | Managed LXD bridge every runner NIC attaches to (empty inherits the template's NIC) |
+| `ipv4_subnet` | | Pin each overflow clone to a static address derived from its name sequence (`gh-runner-2` on `192.168.99.0/24` -> `192.168.99.2`); index 1 (the bridge gateway) stays dynamic |
 
 #### Cache: `[cache]`
 
