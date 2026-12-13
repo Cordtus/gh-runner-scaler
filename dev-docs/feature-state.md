@@ -8,3 +8,5 @@
 | Template toolchain bake | Document-conversion toolchain + native chartlamp postgres 16 inside `gh-runner-template` (snapshot `pre-ci-tools-2026-12-09`) | implemented | 2026-12-09 |
 | Client CI on scaler | chartlamp-client build.yml on self-hosted chartlamp class | verified | 2026-12-09 |
 | Server CI on scaler | chartlamp-server build.yml + deploy-gcp.yml on self-hosted chartlamp class (native template postgres) | in-progress | 2026-12-09 |
+| Grafana dashboard baseline | `deploy/grafana-dashboard.json` exposes every Loki metric field plus a level-filterable logs panel; imported per deployment by `deploy/deploy-grafana-dashboard.sh` | implemented | 2026-12-10 |
+| Daemon logs stream | Retained daemon log lines pushed to Loki `service="logs"` once each, labelled by level, deduped across restarts | implemented | 2026-12-10 |
