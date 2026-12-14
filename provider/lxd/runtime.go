@@ -199,7 +199,12 @@ func (r *Runtime) CloneFromTemplate(ctx context.Context, name string) error {
 
 	req := lxdclient.InstanceCopyArgs{
 		Name: name,
-		Mode: "pull",
+		// Mode "" lets LXD choose the transport: same-server copies use the
+		// storage backend's snapshot clone (seconds), cross-server falls back
+		// to migration. Forcing "pull" copied the whole template filesystem
+		// byte-by-byte (~10 min for the toolchain image), blowing the 5m
+		// clone bound and wedging every scale-up behind materializing-clone
+		// retries (pool outage 2026-12-13/14).
 	}
 
 	op, err := r.server.CopyInstance(r.server, *source, &req)
