@@ -414,8 +414,11 @@ func (r *Reconciler) configureClonedRunner(ctx context.Context, name, token stri
 			runnerInstallDir, r.ci.RegistrationURL(), token, name, r.cfg.Labels, r.cfg.RunnerWorkDir, lifecycleFlag,
 		),
 	}
-	if _, err := r.runtime.ExecCommand(ctx, name, configCmd); err != nil {
+	if out, err := r.runtime.ExecCommand(ctx, name, configCmd); err != nil {
+		r.log.Error("runner config failed", "event_type", "scale_up", "action", "config_failed", "container", name, "runner", name, "detail", strings.TrimSpace(out), "error", err)
 		return r.scaleUpFailure(name, "runner config failed", err, cleanup(true))
+	} else if strings.TrimSpace(out) != "" {
+		r.log.Info("runner config output", "event_type", "scale_up", "action", "config_output", "container", name, "runner", name, "detail", strings.TrimSpace(out))
 	}
 	if r.cfg.Observability != nil {
 		if err := r.cfg.Observability.Prepare(ctx, name); err != nil {
