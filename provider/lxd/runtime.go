@@ -244,7 +244,8 @@ func (r *Runtime) ensureCloneNIC(ctx context.Context, name string) error {
 		return fmt.Errorf("getting instance %s: %w", name, err)
 	}
 
-	changed := false
+	macCleared := false
+	deviceChanged := false
 
 	// Clear volatile MAC entries for all NICs -- but only the ones inherited
 	// from the template. Without clearing, LXD refuses to start the clone
@@ -257,7 +258,7 @@ func (r *Runtime) ensureCloneNIC(ctx context.Context, name string) error {
 		if strings.HasSuffix(key, ".hwaddr") && strings.HasPrefix(key, "volatile.") {
 			if templateMAC == "" || value == templateMAC {
 				delete(inst.Config, key)
-				changed = true
+				macCleared = true
 			}
 		}
 	}
@@ -267,7 +268,26 @@ func (r *Runtime) ensureCloneNIC(ctx context.Context, name string) error {
 		if _, ok := dev["hwaddr"]; ok {
 			delete(dev, "hwaddr")
 			inst.Devices[devName] = dev
-			changed = true
+			deviceChanged = true
+		}
+	}
+
+	// MAC clears must land in their own config-only update. LXD validates a
+	// combined instance update against the volatile MAC still recorded in
+	// the copy's state, and that MAC equals the template's -- the copy and
+	// the template share the bridge -- so the update is rejected with
+	// "MAC address ... already defined on another NIC" before the clear can
+	// take effect (pool outage 2026-12-13). Splitting the updates makes the
+	// device update validate against a freshly generated MAC instead.
+	if macCleared {
+		if err := r.updateInstance(ctx, name, inst, etag, "clearing inherited volatile MAC"); err != nil {
+			return err
+		}
+		// Re-fetch: the volatile key set changed server-side and the device
+		// update below must build on the stored state.
+		inst, etag, err = r.server.GetInstance(name)
+		if err != nil {
+			return fmt.Errorf("re-getting instance %s after MAC clear: %w", name, err)
 		}
 	}
 
@@ -278,13 +298,13 @@ func (r *Runtime) ensureCloneNIC(ctx context.Context, name string) error {
 		if !ok {
 			eth0 = map[string]string{"type": "nic", "nictype": "bridged", "name": "eth0"}
 			inst.Devices["eth0"] = eth0
-			changed = true
+			deviceChanged = true
 		}
 		if eth0["parent"] != r.network {
 			eth0["parent"] = r.network
 			eth0["nictype"] = "bridged"
 			inst.Devices["eth0"] = eth0
-			changed = true
+			deviceChanged = true
 		}
 	}
 
@@ -306,20 +326,32 @@ func (r *Runtime) ensureCloneNIC(ctx context.Context, name string) error {
 		if eth0["ipv4.address"] != staticIPv4 {
 			eth0["ipv4.address"] = staticIPv4
 			inst.Devices["eth0"] = eth0
-			changed = true
+			deviceChanged = true
 		}
 	}
 
-	if changed {
+	if deviceChanged {
 		updateOp, err := r.server.UpdateInstance(name, inst.Writable(), etag)
 		if err != nil {
 			return fmt.Errorf("updating NIC settings on %s: %w", name, err)
 		}
 		if err := updateOp.WaitContext(ctx); err != nil {
-			return fmt.Errorf("applying NIC settings on %s (MAC clear, network, static address): %w", name, err)
+			return fmt.Errorf("applying NIC settings on %s (network, static address): %w", name, err)
 		}
 	}
 
+	return nil
+}
+
+// updateInstance pushes inst.Writable() and waits for the operation.
+func (r *Runtime) updateInstance(ctx context.Context, name string, inst *api.Instance, etag string, what string) error {
+	updateOp, err := r.server.UpdateInstance(name, inst.Writable(), etag)
+	if err != nil {
+		return fmt.Errorf("updating %s (%s): %w", name, what, err)
+	}
+	if err := updateOp.WaitContext(ctx); err != nil {
+		return fmt.Errorf("%s on %s: %w", what, name, err)
+	}
 	return nil
 }
 
