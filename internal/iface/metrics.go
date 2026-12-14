@@ -19,8 +19,8 @@ type MetricsBackend interface {
 	// PushHostMetrics pushes container count and storage pool state.
 	PushHostMetrics(ctx context.Context, m domain.HostMetrics) error
 
-	// PushIssueEvents pushes warning/error events for dashboarding.
-	PushIssueEvents(ctx context.Context, m []domain.IssueEvent) error
+	// PushLogs pushes retained daemon log entries for dashboard log panels.
+	PushLogs(ctx context.Context, m []domain.LogEntry) error
 
 	// PushLifecycleMetrics pushes aggregated autoscaling analytics.
 	PushLifecycleMetrics(ctx context.Context, m domain.LifecycleMetrics) error

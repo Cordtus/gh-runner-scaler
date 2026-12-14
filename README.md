@@ -690,7 +690,7 @@ curl -H "Authorization: Bearer $GH_SCALER_LOG_TOKEN" \
 | `interval` | `60s` | Collection and push interval |
 | `collect_workflows` | `true` | Include recent workflow run durations and outcomes |
 | `workflow_repo_batch_size` | `25` | Max repos scanned per workflow-metrics interval (`0` = scan all repos) |
-| `collect_host` | `true` | Include container counts and storage pool usage |
+| `collect_host` | `true` | Include container counts, pool-wide provisioning runners, and storage pool usage |
 
 Loki-specific settings under `[metrics.loki]` are set via environment variables. They can point to either self-managed Loki or Grafana Cloud Loki. `LOKI_PUSH_URL` is required when metrics are enabled. `LOKI_USERNAME` plus `LOKI_API_KEY` or `LOKI_PASSWORD` enables HTTP basic auth; the legacy `GRAFANA_CLOUD_API_KEY` name is still accepted for Grafana Cloud deployments.
 
@@ -699,15 +699,15 @@ Loki pushes retry short-lived transport failures, including temporary DNS resolv
 When metrics are enabled, the daemon also derives two additional observability streams from the retained structured event history in the state dir:
 
 - `lifecycle-metrics`: queue wait, runner reuse, and scale-down-to-next-scale-up analytics
-- `issue-events`: warning/error events from the scaler itself for issue-count panels
+- `logs`: retained daemon log lines, one Loki stream per level (`info`, `warn`, `error`), pushed once each for the dashboard log panel. Entries use push-time Loki timestamps (one hour of backfill maximum, 1000 lines per push) and the panel renders each line with its original event time; lines for a failed push itself are excluded so the stream cannot feed its own errors.
 
 Workflow metrics are collected in two phases to control GitHub API use. The provider first lists recent completed workflow runs without job/step detail, filters out runs already delivered to Loki, and only then enriches fresh failed runs with failed job, failed step, and failure reason. For org-scoped targets, the repository list is cached for 10 minutes and `workflow_repo_batch_size` rotates through repos across collection intervals. Repo-scoped targets query only their configured repository. With the default `25`, a large org is scanned in bounded chunks instead of every metrics tick. Loki entries use push-time timestamps so self-managed Loki deployments with old-sample rejection do not reject quiet repositories whose most recent workflow runs are older than the Loki sample window; the original GitHub completion time remains in the `completed_at` JSON field.
 
 For lower GitHub API load, keep the webhook enabled so the poll loop can remain a safety net, keep `[metrics].interval` at or above the default `60s`, leave `workflow_repo_batch_size` bounded for large orgs, and disable `collect_workflows` if dashboard workflow history is not needed.
 
-With `[[runner_classes]]`, runner and host metric streams include a `group_id` Loki label and JSON field so class-specific panels can filter or split the pool.
+With `[[runner_classes]]`, runner metric streams include a `group_id` Loki label and JSON field so class-specific panels can filter or split the pool. Host metrics are pushed once per (container prefix, cache pool) and carry both `group_id` and `prefix` labels, because classes that share a generic pool see the same containers; that stream reports the first class of the pool in config order.
 
-Shared-cache pruning only removes stale directories under configured `/cache/...` paths. It does not prune retained structured event history, workflow metric dedupe state, or issue-event dedupe state in the daemon state directory.
+Shared-cache pruning only removes stale directories under configured `/cache/...` paths. It does not prune retained structured event history, workflow metric dedupe state, or log-delivery dedupe state in the daemon state directory.
 
 #### State: `[state]`
 
@@ -719,7 +719,7 @@ Filesystem-specific: `[state.filesystem]`
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `dir` | `.state` | Directory for per-container timestamp files, workflow/issue delivery caches, and persisted `/logs` history. `config.example.toml` uses `/var/lib/gh-runner-scaler/state` for systemd deployments. |
+| `dir` | `.state` | Directory for per-container timestamp files, workflow/log delivery caches, and persisted `/logs` history. `config.example.toml` uses `/var/lib/gh-runner-scaler/state` for systemd deployments. |
 
 For production, use an absolute path like `/var/lib/gh-runner-scaler/state`.
 
@@ -727,7 +727,9 @@ The daemon state directory contains:
 
 - `daemon_logs.jsonl`: append-first structured log history for `GET /logs`, compacted to the newest 20,000 entries when needed
 - `workflow_metrics_seen.json`: delivered workflow-run keys so Loki is not spammed after restarts
-- `issue_events_seen.json`: delivered warning/error event keys for the same reason
+- `logs_seen.json`: delivered log-line keys for the same reason
+
+A host upgraded from the issue-events stream may still hold `issue_events_seen.json`; the daemon does not read it again and it is safe to delete.
 
 On startup, the log store tolerates a single trailing truncated JSON entry from an interrupted append and compacts the file. Other malformed history is treated as a real state-file error.
 
@@ -916,13 +918,14 @@ The token is a Grafana service-account token (or API key); it can also come from
 
 The dashboard shows:
 
-- Runner capacity health, including provisioning runners during scale-up
-- Lifecycle analytics such as queue wait, jobs per runner lifecycle, reuse rate, and scale-down-to-next-scale-up gap
-- Workflow failure hotspots with repo/branch/workflow/job/step context
-- Actionable daemon warning/error counts and recent issue details
-- GitHub runner-inventory API errors split into their own table so transient
-  upstream `listing runners` failures do not hide scaler-owned problems
-- Recent workflow outcomes plus managed runner container counts and cache pool usage
+- Every per-class runner count: total, online, busy (job-running), idle, offline, available, auto/overflow, and permanent runners, plus the pool-wide provisioning count (running containers no target reports online yet)
+- Queue depth, oldest queued job age, and the baseline present/online flags
+- Utilization, stale-inventory, and cache-pool percentage indicators
+- Lifecycle analytics: queue wait (average and p95), jobs per runner lifecycle, reuse rate, scale-down-to-next-scale-up gap, and the sample count behind each aggregate
+- Managed runner container counts plus host-wide container counts and cache pool usage, one series per pool prefix
+- Runner distribution version and runner-inventory provenance (age, stale flag, error) per class
+- Workflow failure hotspots with repo/branch/workflow/job/step context, and recent workflow outcomes
+- A daemon log panel with a Log level selector (`All`, `Info`, `Warn`, `Error`) fed by the `logs` stream
 
 The dashboards default to `1m` auto-refresh to match the default metrics collection interval. If you change `[metrics].interval`, keep the Grafana refresh interval aligned so panels are not repeatedly redrawn without new samples.
 

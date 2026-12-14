@@ -135,7 +135,6 @@ type RunnerMetrics struct {
 	OfflineRunners         int            `json:"offline_runners"`
 	AutoRunners            int            `json:"auto_runners"`
 	PermanentRunners       int            `json:"permanent_runners"`
-	ProvisioningRunners    int            `json:"provisioning_runners"`
 	QueuedJobs             int            `json:"queued_jobs"`
 	OldestQueuedS          int            `json:"oldest_queued_s"`
 	BaselineConfigured     bool           `json:"baseline_configured"`
@@ -175,29 +174,6 @@ type WorkflowMetrics struct {
 	FailureReason string `json:"failure_reason,omitempty"`
 }
 
-// IssueEvent captures a single warning/error-worthy daemon event for observability.
-type IssueEvent struct {
-	Level      string `json:"level"`
-	Kind       string `json:"kind"`
-	Reason     string `json:"reason"`
-	Message    string `json:"message,omitempty"`
-	Error      string `json:"error,omitempty"`
-	Detail     string `json:"detail,omitempty"`
-	EventType  string `json:"event_type,omitempty"`
-	Action     string `json:"action,omitempty"`
-	Repo       string `json:"repo,omitempty"`
-	Branch     string `json:"branch,omitempty"`
-	Workflow   string `json:"workflow,omitempty"`
-	Job        string `json:"job,omitempty"`
-	JobID      int64  `json:"job_id,omitempty"`
-	Runner     string `json:"runner,omitempty"`
-	Container  string `json:"container,omitempty"`
-	RunID      int64  `json:"run_id,omitempty"`
-	RunAttempt int    `json:"run_attempt,omitempty"`
-	Conclusion string `json:"conclusion,omitempty"`
-	ObservedAt string `json:"observed_at,omitempty"`
-}
-
 // LifecycleMetrics summarizes autoscaling behavior over the retained event history.
 type LifecycleMetrics struct {
 	WindowStart               string  `json:"window_start,omitempty"`
@@ -215,10 +191,12 @@ type LifecycleMetrics struct {
 // HostMetrics captures container and storage pool state.
 type HostMetrics struct {
 	GroupID                 string  `json:"group_id,omitempty"`
+	Prefix                  string  `json:"prefix,omitempty"`
 	ContainersRunning       int     `json:"containers_running"`
 	ContainersStopped       int     `json:"containers_stopped"`
 	RunnerContainersRunning *int    `json:"runner_containers_running,omitempty"`
 	RunnerContainersStopped *int    `json:"runner_containers_stopped,omitempty"`
+	ProvisioningRunners     *int    `json:"provisioning_runners,omitempty"`
 	CachePoolUsedGB         float64 `json:"cache_pool_used_gb,omitempty"`
 	CachePoolTotalGB        float64 `json:"cache_pool_total_gb,omitempty"`
 	CachePoolPct            float64 `json:"cache_pool_pct,omitempty"`

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/Cordtus/gh-runner-scaler/internal/domain"
@@ -21,33 +20,31 @@ func (d *Daemon) collectLogDerivedMetrics(ctx context.Context) {
 	}
 
 	version := d.logStore.Version()
-	lifecycle, issueCandidates, cached := d.cachedLogDerivedMetrics(version)
+	lifecycle, logCandidates, cached := d.cachedLogDerivedMetrics(version)
 	if !cached {
 		var entries []domain.LogEntry
 		version, entries = d.logStore.SnapshotWithVersion()
 		lifecycle = buildLifecycleMetrics(entries)
-		issueCandidates = selectIssueLogEntries(entries)
-		d.storeLogDerivedMetrics(version, lifecycle, issueCandidates)
+		logCandidates = selectLogEntries(entries)
+		d.storeLogDerivedMetrics(version, lifecycle, logCandidates)
 	}
 	if err := d.metrics.PushLifecycleMetrics(ctx, lifecycle); err != nil {
 		d.log.Error("failed to push lifecycle metrics", "error", err)
 	}
 
-	issueEntries := d.issueDelivered.filterNew(issueCandidates, issueEventKey)
-	if len(issueEntries) == 0 {
+	logEntries := d.logDelivered.filterNew(logCandidates, logEventKey)
+	if len(logEntries) == 0 {
 		return
 	}
-
-	issues := make([]domain.IssueEvent, 0, len(issueEntries))
-	for _, entry := range issueEntries {
-		issues = append(issues, buildIssueEvent(entry))
+	if len(logEntries) > logDeliveryBatchLimit {
+		logEntries = logEntries[:logDeliveryBatchLimit]
 	}
 
-	if err := d.metrics.PushIssueEvents(ctx, issues); err != nil {
-		d.log.Error("failed to push issue events", "event_type", "issue_events", "action", "push_failed", "error", err)
+	if err := d.metrics.PushLogs(ctx, logEntries); err != nil {
+		d.log.Error("failed to push logs", "event_type", "log_delivery", "action", "push_failed", "error", err)
 		return
 	}
-	d.issueDelivered.markDelivered(issueEntries, issueEventKey, d.log, "issue events")
+	d.logDelivered.markDelivered(logEntries, logEventKey, d.log, "logs")
 }
 
 func (d *Daemon) cachedLogDerivedMetrics(version uint64) (domain.LifecycleMetrics, []domain.LogEntry, bool) {
@@ -55,77 +52,56 @@ func (d *Daemon) cachedLogDerivedMetrics(version uint64) (domain.LifecycleMetric
 	defer d.analyticsMu.Unlock()
 
 	if d.logAnalyticsCached && d.logAnalyticsVersion == version {
-		return d.cachedLifecycleMetrics, append([]domain.LogEntry(nil), d.cachedIssueLogEntries...), true
+		return d.cachedLifecycleMetrics, append([]domain.LogEntry(nil), d.cachedLogEntries...), true
 	}
 	return domain.LifecycleMetrics{}, nil, false
 }
 
-func (d *Daemon) storeLogDerivedMetrics(version uint64, lifecycle domain.LifecycleMetrics, issueEntries []domain.LogEntry) {
+func (d *Daemon) storeLogDerivedMetrics(version uint64, lifecycle domain.LifecycleMetrics, logEntries []domain.LogEntry) {
 	d.analyticsMu.Lock()
 	defer d.analyticsMu.Unlock()
 
 	d.cachedLifecycleMetrics = lifecycle
-	d.cachedIssueLogEntries = append(d.cachedIssueLogEntries[:0], issueEntries...)
+	d.cachedLogEntries = append(d.cachedLogEntries[:0], logEntries...)
 	d.logAnalyticsVersion = version
 	d.logAnalyticsCached = true
 }
 
-func selectIssueLogEntries(entries []domain.LogEntry) []domain.LogEntry {
+// logDeliveryMaxAge bounds how much retained history the first delivery after
+// startup may backfill. The window is relative to the newest retained entry so
+// a daemon restart does not push an unbounded store.
+const (
+	logDeliveryMaxAge     = time.Hour
+	logDeliveryBatchLimit = 1000
+)
+
+// selectLogEntries returns the daemon log entries worth shipping to the log
+// backend. The delivery-failure event is excluded so a broken push cannot
+// feed its own errors back into the stream.
+func selectLogEntries(entries []domain.LogEntry) []domain.LogEntry {
 	if len(entries) == 0 {
 		return nil
 	}
 
-	issues := make([]domain.LogEntry, 0, len(entries))
+	var newest time.Time
 	for _, entry := range entries {
-		level := strings.ToUpper(strings.TrimSpace(entry.Level))
-		if level != "WARN" && level != "ERROR" {
-			continue
+		if entry.Time.After(newest) {
+			newest = entry.Time
 		}
-		if entry.EventType == "issue_events" {
-			continue
-		}
-		issues = append(issues, entry)
 	}
-	return issues
-}
+	cutoff := newest.Add(-logDeliveryMaxAge)
 
-func buildIssueEvent(entry domain.LogEntry) domain.IssueEvent {
-	return domain.IssueEvent{
-		Level:      strings.ToLower(entry.Level),
-		Kind:       "daemon",
-		Reason:     deriveIssueReason(entry),
-		Message:    entry.Message,
-		Error:      entry.Error,
-		Detail:     entry.Detail,
-		EventType:  entry.EventType,
-		Action:     entry.Action,
-		Repo:       entry.Repo,
-		Branch:     entry.Branch,
-		Workflow:   entry.Workflow,
-		Job:        entry.Job,
-		JobID:      entry.JobID,
-		Runner:     entry.Runner,
-		Container:  entry.Container,
-		RunID:      entry.RunID,
-		RunAttempt: entry.RunAttempt,
-		Conclusion: entry.Conclusion,
-		ObservedAt: entry.Time.UTC().Format(time.RFC3339),
-	}
-}
-
-func deriveIssueReason(entry domain.LogEntry) string {
-	for _, candidate := range []string{entry.Detail, entry.Error, entry.Message} {
-		candidate = strings.TrimSpace(candidate)
-		if candidate == "" {
+	selected := make([]domain.LogEntry, 0, len(entries))
+	for _, entry := range entries {
+		if entry.EventType == "log_delivery" {
 			continue
 		}
-		candidate = strings.Join(strings.Fields(candidate), " ")
-		if len(candidate) > 160 {
-			candidate = candidate[:157] + "..."
+		if !entry.Time.IsZero() && entry.Time.Before(cutoff) {
+			continue
 		}
-		return candidate
+		selected = append(selected, entry)
 	}
-	return "unknown"
+	return selected
 }
 
 func buildLifecycleMetrics(entries []domain.LogEntry) domain.LifecycleMetrics {

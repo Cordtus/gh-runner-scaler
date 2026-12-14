@@ -14,13 +14,13 @@ import (
 
 const (
 	workflowMetricCacheFile = "workflow_metrics_seen.json"
-	issueEventCacheFile     = "issue_events_seen.json"
+	logEventCacheFile       = "logs_seen.json"
 )
 
-// seenCache tracks keys already delivered (issues or workflow metrics),
+// seenCache tracks keys already delivered (log lines or workflow metrics),
 // bounded to a limit in LRU order and persisted so the daemon does not
-// re-deliver after a restart. Both callers (issue events and workflow
-// metrics) share this one mechanism; only the key function differs.
+// re-deliver after a restart. Both callers (log lines and workflow metrics)
+// share this one mechanism; only the key function differs.
 type seenCache[T any] struct {
 	mu    sync.Mutex
 	path  string
@@ -154,7 +154,7 @@ func (c *seenCache[T]) persistLocked() error {
 	return nil
 }
 
-func issueEventKey(entry domain.LogEntry) string {
+func logEventKey(entry domain.LogEntry) string {
 	return fmt.Sprintf(
 		"%s|%s|%s|%s|%s|%s|%s|%d|%d|%d|%s|%s",
 		entry.Time.UTC().Format(time.RFC3339Nano),

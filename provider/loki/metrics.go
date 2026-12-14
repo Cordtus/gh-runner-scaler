@@ -121,24 +121,52 @@ func (b *Backend) PushHostMetrics(ctx context.Context, m domain.HostMetrics) err
 	if m.GroupID != "" {
 		labels["group_id"] = m.GroupID
 	}
+	if m.Prefix != "" {
+		labels["prefix"] = m.Prefix
+	}
 	return b.push(ctx, labels, m)
 }
 
-// PushIssueEvents pushes warning/error events for dashboarding.
-func (b *Backend) PushIssueEvents(ctx context.Context, m []domain.IssueEvent) error {
+// PushLogs pushes daemon log entries as individual log lines, one stream per level.
+func (b *Backend) PushLogs(ctx context.Context, m []domain.LogEntry) error {
 	if len(m) == 0 {
 		return nil
 	}
-	labels := map[string]string{
-		"job":     "gh-runner-scaler",
-		"service": "issue-events",
-		"org":     b.org,
+	byLevel := make(map[string][]domain.LogEntry, 4)
+	for _, entry := range m {
+		level := strings.ToLower(strings.TrimSpace(entry.Level))
+		if level == "" {
+			level = "info"
+		}
+		byLevel[level] = append(byLevel[level], entry)
 	}
-	entries := make([]any, 0, len(m))
-	for _, issue := range m {
-		entries = append(entries, issue)
+	levels := make([]string, 0, len(byLevel))
+	for level := range byLevel {
+		levels = append(levels, level)
 	}
-	return b.pushEntries(ctx, labels, entries)
+	sort.Strings(levels)
+
+	streams := make([]lokiStream, 0, len(levels))
+	for _, level := range levels {
+		entries := make([]any, 0, len(byLevel[level]))
+		for _, entry := range byLevel[level] {
+			entries = append(entries, entry)
+		}
+		values, err := b.buildValues(entries)
+		if err != nil {
+			return err
+		}
+		streams = append(streams, lokiStream{
+			Stream: map[string]string{
+				"job":     "gh-runner-scaler",
+				"service": "logs",
+				"org":     b.org,
+				"level":   level,
+			},
+			Values: values,
+		})
+	}
+	return b.pushPayload(ctx, lokiPayload{Streams: streams})
 }
 
 // PushLifecycleMetrics pushes aggregate autoscaling behavior snapshots.

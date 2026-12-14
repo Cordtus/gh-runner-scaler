@@ -56,6 +56,18 @@ type RunnerGroup struct {
 	Metrics      iface.MetricsBackend
 }
 
+// hostSnapshot is the per-pool input for one host-metrics push.
+type hostSnapshot struct {
+	groupID   string
+	prefix    string
+	cachePool string
+	runtime   iface.ContainerRuntime
+	metrics   iface.MetricsBackend
+	all       []domain.Container
+	auto      []domain.Container
+	loaded    bool
+}
+
 // Daemon runs all subsystems as goroutines in a single process.
 type Daemon struct {
 	cfg        Config
@@ -74,13 +86,13 @@ type Daemon struct {
 	demandMu  sync.Mutex
 
 	workflowDelivered *seenCache[domain.WorkflowMetrics]
-	issueDelivered    *seenCache[domain.LogEntry]
+	logDelivered      *seenCache[domain.LogEntry]
 
 	analyticsMu            sync.Mutex
 	logAnalyticsCached     bool
 	logAnalyticsVersion    uint64
 	cachedLifecycleMetrics domain.LifecycleMetrics
-	cachedIssueLogEntries  []domain.LogEntry
+	cachedLogEntries       []domain.LogEntry
 
 	reconcileRunning          bool
 	triggerSeq                uint64
@@ -174,7 +186,7 @@ func NewWithRunnerGroups(
 		triggerCh:         make(chan string, len(groups)+1),
 		debouncer:         newDebouncer(),
 		workflowDelivered: newSeenCache[domain.WorkflowMetrics](cfg.StateDir, workflowMetricCacheFile, workflowMetricCacheLimit),
-		issueDelivered:    newSeenCache[domain.LogEntry](cfg.StateDir, issueEventCacheFile, workflowMetricCacheLimit),
+		logDelivered:      newSeenCache[domain.LogEntry](cfg.StateDir, logEventCacheFile, workflowMetricCacheLimit),
 		lifecycleCtx:      context.Background(),
 	}
 	if cfg.StateDir != "" && cfg.DemandTTL > 0 {
@@ -186,7 +198,7 @@ func NewWithRunnerGroups(
 		}
 	}
 	d.workflowDelivered.load(log, "workflow metrics")
-	d.issueDelivered.load(log, "issue events")
+	d.logDelivered.load(log, "logs")
 	return d
 }
 
@@ -582,6 +594,15 @@ func (d *Daemon) collectAndPush(ctx context.Context) {
 }
 
 func (d *Daemon) collectRunnerAndHostMetrics(ctx context.Context) {
+	// Classes that share one container prefix see the same host and container
+	// snapshot; push host metrics once per prefix so dashboards do not count
+	// the same containers once per class. Provisioning needs every class's
+	// inventory first because a pool container may be registered under a
+	// sibling class's target.
+	var hosts []hostSnapshot
+	hostPools := make(map[string]struct{}, len(d.groups))
+	onlineByPrefix := make(map[string]map[string]struct{}, len(d.groups))
+
 	for _, group := range d.groups {
 		if group.CI == nil || group.Metrics == nil {
 			continue
@@ -598,10 +619,18 @@ func (d *Daemon) collectRunnerAndHostMetrics(ctx context.Context) {
 			)
 		}
 
+		hostKey := group.Prefix + "|" + group.CachePool
+		collectHost := d.cfg.CollectHost
+		if collectHost {
+			if _, seen := hostPools[hostKey]; seen {
+				collectHost = false
+			}
+		}
+
 		var allContainers []domain.Container
 		var autoContainers []domain.Container
 		containersLoaded := false
-		if group.Runtime != nil && (d.cfg.CollectHost || err == nil) {
+		if group.Runtime != nil && collectHost {
 			listed, listErr := group.Runtime.ListContainers(ctx, "")
 			if listErr != nil {
 				log.Warn("failed to list containers for metrics", "error", listErr)
@@ -613,15 +642,24 @@ func (d *Daemon) collectRunnerAndHostMetrics(ctx context.Context) {
 		}
 
 		if err == nil {
-			rm := buildRunnerMetrics(runners, autoContainers, group.CI)
+			rm := buildRunnerMetrics(runners, group.CI)
 			rm.GroupID = group.ID
 			rm.OverflowRunners = rm.AutoRunners
 			rm.BaselineConfigured = group.BaselineName != ""
 			for _, runner := range runners {
-				if runner.Name == group.BaselineName && runner.Status == "online" {
-					rm.BaselineOnline = true
-					break
+				if runner.Status != "online" {
+					continue
 				}
+				if runner.Name == group.BaselineName {
+					rm.BaselineOnline = true
+				}
+				if !group.CI.ClassifyRunner(runner.Name) {
+					continue
+				}
+				if onlineByPrefix[group.Prefix] == nil {
+					onlineByPrefix[group.Prefix] = make(map[string]struct{}, len(runners))
+				}
+				onlineByPrefix[group.Prefix][runner.Name] = struct{}{}
 			}
 			if d.demand != nil {
 				snapshot := d.demand.Snapshot(group.ID)
@@ -640,10 +678,48 @@ func (d *Daemon) collectRunnerAndHostMetrics(ctx context.Context) {
 			}
 		}
 
-		if d.cfg.CollectHost {
-			d.collectHostMetrics(ctx, group.ID, group.CachePool, group.Runtime, allContainers, autoContainers, containersLoaded)
+		if collectHost {
+			hostPools[hostKey] = struct{}{}
+			hosts = append(hosts, hostSnapshot{
+				groupID:   group.ID,
+				prefix:    group.Prefix,
+				cachePool: group.CachePool,
+				runtime:   group.Runtime,
+				metrics:   group.Metrics,
+				all:       allContainers,
+				auto:      autoContainers,
+				loaded:    containersLoaded,
+			})
 		}
 	}
+
+	for _, host := range hosts {
+		provisioning := countProvisioning(host.auto, onlineByPrefix[host.prefix])
+		d.collectHostMetrics(ctx, host, provisioning)
+	}
+}
+
+// countProvisioning counts running pool containers that no class target
+// reports online yet. The count is pool-wide for the shared prefix.
+//
+// ponytail: a class whose inventory listing fails drops out of the union for
+// that interval, so provisioning reads high until the next successful list.
+func countProvisioning(containers []domain.Container, online map[string]struct{}) int {
+	provisioning := 0
+	for _, container := range containers {
+		if container.Status != domain.StatusRunning {
+			continue
+		}
+		// The management container shares the prefix but is never a runner.
+		if _, ok := domain.TrailingIndex(container.Name); !ok {
+			continue
+		}
+		if _, ok := online[container.Name]; ok {
+			continue
+		}
+		provisioning++
+	}
+	return provisioning
 }
 
 func (d *Daemon) collectWorkflowMetrics(ctx context.Context) {
@@ -691,7 +767,7 @@ func (d *Daemon) listRunnersForMetrics(ctx context.Context, ci iface.CIProvider)
 
 // collectHostMetrics attempts to gather host-level metrics from the runtime.
 // This is provider-specific, so we use a type assertion.
-func (d *Daemon) collectHostMetrics(ctx context.Context, groupID, cachePool string, runtime iface.ContainerRuntime, allContainers, autoContainers []domain.Container, containersLoaded bool) {
+func (d *Daemon) collectHostMetrics(ctx context.Context, host hostSnapshot, provisioning int) {
 	type hostMetricsSnapshotProvider interface {
 		HostMetricsFromContainers(cachePool string, containers []domain.Container) (domain.HostMetrics, error)
 	}
@@ -705,11 +781,11 @@ func (d *Daemon) collectHostMetrics(ctx context.Context, groupID, cachePool stri
 		ok  bool
 	)
 
-	if hmp, snapshotOK := runtime.(hostMetricsSnapshotProvider); snapshotOK {
-		hm, err = hmp.HostMetricsFromContainers(cachePool, allContainers)
+	if hmp, snapshotOK := host.runtime.(hostMetricsSnapshotProvider); snapshotOK {
+		hm, err = hmp.HostMetricsFromContainers(host.cachePool, host.all)
 		ok = true
-	} else if hmp, hostOK := runtime.(hostMetricsProvider); hostOK {
-		hm, err = hmp.HostMetrics(cachePool)
+	} else if hmp, hostOK := host.runtime.(hostMetricsProvider); hostOK {
+		hm, err = hmp.HostMetrics(host.cachePool)
 		ok = true
 	}
 
@@ -719,10 +795,16 @@ func (d *Daemon) collectHostMetrics(ctx context.Context, groupID, cachePool stri
 			return
 		}
 
-		if containersLoaded {
+		if host.loaded {
 			running := 0
 			stopped := 0
-			for _, container := range autoContainers {
+			for _, container := range host.auto {
+				// The management container and the template share the prefix.
+				// ponytail: a template renamed with a numeric suffix would be
+				// counted; the live template name has none.
+				if _, ok := domain.TrailingIndex(container.Name); !ok {
+					continue
+				}
 				switch container.Status {
 				case domain.StatusRunning:
 					running++
@@ -732,19 +814,14 @@ func (d *Daemon) collectHostMetrics(ctx context.Context, groupID, cachePool stri
 			}
 			hm.RunnerContainersRunning = &running
 			hm.RunnerContainersStopped = &stopped
+			hm.ProvisioningRunners = &provisioning
 		}
-		hm.GroupID = groupID
-		metrics := d.metrics
-		for _, group := range d.groups {
-			if group.ID == groupID {
-				metrics = group.Metrics
-				break
-			}
-		}
-		if metrics == nil {
+		hm.GroupID = host.groupID
+		hm.Prefix = host.prefix
+		if host.metrics == nil {
 			return
 		}
-		if err := metrics.PushHostMetrics(ctx, hm); err != nil {
+		if err := host.metrics.PushHostMetrics(ctx, hm); err != nil {
 			d.log.Error("failed to push host metrics", "error", err)
 		}
 	}
@@ -765,15 +842,13 @@ func (d *Daemon) listWorkflowMetrics(ctx context.Context, ci iface.CIProvider) (
 }
 
 // buildRunnerMetrics converts runner data into the metrics payload.
-func buildRunnerMetrics(runners []domain.Runner, containers []domain.Container, ci iface.CIProvider) domain.RunnerMetrics {
+func buildRunnerMetrics(runners []domain.Runner, ci iface.CIProvider) domain.RunnerMetrics {
 	m := domain.RunnerMetrics{
 		TotalRunners: len(runners),
 	}
 
-	runnerByName := make(map[string]domain.Runner, len(runners))
 	details := make([]domain.RunnerDetail, 0, len(runners))
 	for _, r := range runners {
-		runnerByName[r.Name] = r
 		if r.Busy {
 			m.BusyRunners++
 		}
@@ -795,15 +870,6 @@ func buildRunnerMetrics(runners []domain.Runner, containers []domain.Container, 
 	m.AvailableOnlineRunners = engine.AvailableRunnerCount(runners)
 	m.OfflineRunners = m.TotalRunners - m.OnlineRunners
 	m.PermanentRunners = m.TotalRunners - m.AutoRunners
-	for _, container := range containers {
-		if container.Status != domain.StatusRunning {
-			continue
-		}
-		runner, exists := runnerByName[container.Name]
-		if !exists || runner.Status != "online" {
-			m.ProvisioningRunners++
-		}
-	}
 	if m.OnlineRunners > 0 {
 		m.UtilizationPct = float64(m.BusyRunners) / float64(m.OnlineRunners) * 100
 	}

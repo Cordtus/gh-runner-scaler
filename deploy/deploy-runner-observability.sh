@@ -53,4 +53,4 @@ while ! curl --fail --silent --show-error --max-time 2 "${status_url}" >/dev/nul
   sleep 0.25
 done
 curl --fail --silent --show-error --max-time 5 "${status_url}"
-printf '\nDeployment complete. Trigger one disposable Actions job and inspect runner logs and issue-events in Grafana.\n'
+printf '\nDeployment complete. Trigger one disposable Actions job and inspect runner logs and the logs panel in Grafana.\n'

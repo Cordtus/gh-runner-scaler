@@ -61,13 +61,8 @@ func TestBuildRunnerMetrics_TracksAvailableOnlineSeparatelyFromIdle(t *testing.T
 		{ID: 2, Name: "auto-1", Status: "online", Busy: false},
 		{ID: 3, Name: "auto-2", Status: "offline", Busy: false},
 	}
-	containers := []domain.Container{
-		{Name: "auto-1", Status: domain.StatusRunning},
-		{Name: "auto-2", Status: domain.StatusRunning},
-		{Name: "auto-3", Status: domain.StatusRunning},
-	}
 
-	metrics := buildRunnerMetrics(runners, containers, metricsTestCI{prefix: "auto"})
+	metrics := buildRunnerMetrics(runners, metricsTestCI{prefix: "auto"})
 
 	if metrics.TotalRunners != 3 {
 		t.Fatalf("TotalRunners = %d, want 3", metrics.TotalRunners)
@@ -92,9 +87,6 @@ func TestBuildRunnerMetrics_TracksAvailableOnlineSeparatelyFromIdle(t *testing.T
 	}
 	if metrics.PermanentRunners != 1 {
 		t.Fatalf("PermanentRunners = %d, want 1", metrics.PermanentRunners)
-	}
-	if metrics.ProvisioningRunners != 2 {
-		t.Fatalf("ProvisioningRunners = %d, want 2", metrics.ProvisioningRunners)
 	}
 	if metrics.UtilizationPct != 50 {
 		t.Fatalf("UtilizationPct = %v, want 50", metrics.UtilizationPct)
@@ -154,12 +146,12 @@ type metricsRecorder struct {
 	runnerBatches    []domain.RunnerMetrics
 	workflowBatches  [][]domain.WorkflowMetrics
 	hostBatches      []domain.HostMetrics
-	issueBatches     [][]domain.IssueEvent
+	logBatches       [][]domain.LogEntry
 	lifecycleBatches []domain.LifecycleMetrics
 	workflowErrs     []error
-	issueErrs        []error
+	logErrs          []error
 	workflowCalls    int
-	issueCalls       int
+	logCalls         int
 }
 
 func (m *metricsRecorder) PushRunnerMetrics(_ context.Context, rm domain.RunnerMetrics) error {
@@ -183,14 +175,14 @@ func (m *metricsRecorder) PushHostMetrics(_ context.Context, hm domain.HostMetri
 	return nil
 }
 
-func (m *metricsRecorder) PushIssueEvents(_ context.Context, issues []domain.IssueEvent) error {
-	call := m.issueCalls
-	m.issueCalls++
-	if call < len(m.issueErrs) && m.issueErrs[call] != nil {
-		return m.issueErrs[call]
+func (m *metricsRecorder) PushLogs(_ context.Context, entries []domain.LogEntry) error {
+	call := m.logCalls
+	m.logCalls++
+	if call < len(m.logErrs) && m.logErrs[call] != nil {
+		return m.logErrs[call]
 	}
-	batch := append([]domain.IssueEvent(nil), issues...)
-	m.issueBatches = append(m.issueBatches, batch)
+	batch := append([]domain.LogEntry(nil), entries...)
+	m.logBatches = append(m.logBatches, batch)
 	return nil
 }
 
@@ -389,6 +381,166 @@ func TestCollectAndPush_CollectsWorkflowMetricsForEachRunnerGroup(t *testing.T) 
 	}
 	if len(rustBackend.workflowBatches[0]) != 1 || rustBackend.workflowBatches[0][0] != rustRun {
 		t.Fatalf("rust workflow batch = %+v, want [%+v]", rustBackend.workflowBatches[0], rustRun)
+	}
+}
+
+func TestCollectAndPush_PushesHostMetricsOncePerSharedPrefix(t *testing.T) {
+	runtime := &metricsTestRuntime{
+		hostMetrics: domain.HostMetrics{ContainersRunning: 3, CachePoolUsedGB: 10, CachePoolTotalGB: 100},
+		containers: []domain.Container{
+			{Name: "gh-runner", Status: domain.StatusRunning},
+			{Name: "gh-runner-2", Status: domain.StatusRunning},
+			{Name: "gh-runner-3", Status: domain.StatusRunning},
+			{Name: "gh-runner-4", Status: domain.StatusRunning},
+		},
+	}
+	chartlamp := &metricsRecorder{}
+	other := &metricsRecorder{}
+	daemon := NewWithRunnerGroups(
+		Config{CollectHost: true},
+		[]RunnerGroup{
+			{
+				ID: "chartlamp", Prefix: "gh-runner", CachePool: "pool9",
+				CI: &collectMetricsTestCI{
+					metricsTestCI: metricsTestCI{prefix: "gh-runner"},
+					runners:       []domain.Runner{{ID: 2, Name: "gh-runner-2", Status: "online"}},
+				},
+				Runtime: runtime, Metrics: chartlamp,
+			},
+			{
+				ID: "cac-group", Prefix: "gh-runner", CachePool: "pool9",
+				CI: &collectMetricsTestCI{
+					metricsTestCI: metricsTestCI{prefix: "gh-runner"},
+					runners:       []domain.Runner{{ID: 3, Name: "gh-runner-3", Status: "online"}},
+				},
+				Runtime: runtime, Metrics: other,
+			},
+		},
+		nil,
+		nil,
+		testLogger(),
+	)
+
+	daemon.collectAndPush(context.Background())
+
+	if len(chartlamp.hostBatches) != 1 {
+		t.Fatalf("first class host batches = %d, want 1", len(chartlamp.hostBatches))
+	}
+	host := chartlamp.hostBatches[0]
+	if host.Prefix != "gh-runner" {
+		t.Fatalf("prefix = %q, want gh-runner", host.Prefix)
+	}
+	if host.RunnerContainersRunning == nil || *host.RunnerContainersRunning != 3 {
+		t.Fatalf("runner_containers_running = %d, want 3", *host.RunnerContainersRunning)
+	}
+	if host.ProvisioningRunners == nil || *host.ProvisioningRunners != 1 {
+		t.Fatalf("provisioning_runners = %d, want 1 (only gh-runner-4 is unregistered)", *host.ProvisioningRunners)
+	}
+	if len(other.hostBatches) != 0 {
+		t.Fatalf("sibling class host batches = %d, want 0", len(other.hostBatches))
+	}
+}
+
+func TestCollectAndPush_PushesHostMetricsPerCachePool(t *testing.T) {
+	runtime := &metricsTestRuntime{
+		hostMetrics: domain.HostMetrics{ContainersRunning: 2},
+		containers: []domain.Container{
+			{Name: "gh-runner-2", Status: domain.StatusRunning},
+		},
+	}
+	first := &metricsRecorder{}
+	second := &metricsRecorder{}
+	daemon := NewWithRunnerGroups(
+		Config{CollectHost: true},
+		[]RunnerGroup{
+			{ID: "prod", Prefix: "gh-runner", CachePool: "pool-prod", CI: metricsTestCI{prefix: "gh-runner"}, Runtime: runtime, Metrics: first},
+			{ID: "scratch", Prefix: "gh-runner", CachePool: "pool-scratch", CI: metricsTestCI{prefix: "gh-runner"}, Runtime: runtime, Metrics: second},
+		},
+		nil,
+		nil,
+		testLogger(),
+	)
+
+	daemon.collectAndPush(context.Background())
+
+	if len(first.hostBatches) != 1 || len(second.hostBatches) != 1 {
+		t.Fatalf("host batches = %d, %d; want 1, 1 (one per cache pool)", len(first.hostBatches), len(second.hostBatches))
+	}
+}
+
+func TestCollectAndPush_ReportsBaselineOnlineOutsidePrefix(t *testing.T) {
+	backend := &metricsRecorder{}
+	daemon := NewWithRunnerGroups(
+		Config{},
+		[]RunnerGroup{
+			{
+				ID:           "chartlamp",
+				Prefix:       "gh-runner",
+				BaselineName: "cac-baseline",
+				CI: &collectMetricsTestCI{
+					metricsTestCI: metricsTestCI{prefix: "gh-runner"},
+					runners:       []domain.Runner{{ID: 9, Name: "cac-baseline", Status: "online"}},
+				},
+				Metrics: backend,
+			},
+		},
+		nil,
+		nil,
+		testLogger(),
+	)
+
+	daemon.collectAndPush(context.Background())
+
+	if len(backend.runnerBatches) != 1 {
+		t.Fatalf("runner batch count = %d, want 1", len(backend.runnerBatches))
+	}
+	if !backend.runnerBatches[0].BaselineOnline {
+		t.Fatal("BaselineOnline = false, want true for an online baseline outside the container prefix")
+	}
+	if !backend.runnerBatches[0].BaselineConfigured {
+		t.Fatal("BaselineConfigured = false, want true")
+	}
+}
+
+func TestCollectAndPush_CapsLogDeliveryPerPush(t *testing.T) {
+	store, err := NewLogStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewLogStore returned error: %v", err)
+	}
+	base := time.Now().UTC().Add(-time.Minute)
+	total := logDeliveryBatchLimit + 1
+	for i := 0; i < total; i++ {
+		if err := store.Record(domain.LogEntry{
+			Time:    base.Add(time.Duration(i) * time.Millisecond),
+			Level:   "INFO",
+			Message: "line",
+		}); err != nil {
+			t.Fatalf("Record returned error: %v", err)
+		}
+	}
+
+	backend := &metricsRecorder{}
+	daemon := New(
+		Config{StateDir: t.TempDir()},
+		nil,
+		metricsTestCI{prefix: "auto"},
+		backend,
+		nil,
+		store,
+		testLogger(),
+	)
+
+	daemon.collectAndPush(context.Background())
+	daemon.collectAndPush(context.Background())
+
+	if len(backend.logBatches) != 2 {
+		t.Fatalf("log batch count = %d, want 2", len(backend.logBatches))
+	}
+	if len(backend.logBatches[0]) != logDeliveryBatchLimit {
+		t.Fatalf("first batch = %d lines, want %d", len(backend.logBatches[0]), logDeliveryBatchLimit)
+	}
+	if len(backend.logBatches[1]) != 1 {
+		t.Fatalf("second batch = %d lines, want 1", len(backend.logBatches[1]))
 	}
 }
 
@@ -645,8 +797,11 @@ func TestCollectAndPush_ReusesContainerSnapshotAcrossRunnerAndHostMetrics(t *tes
 	if len(backend.runnerBatches) != 1 {
 		t.Fatalf("runner batch count = %d, want 1", len(backend.runnerBatches))
 	}
-	if got := backend.runnerBatches[0].ProvisioningRunners; got != 1 {
-		t.Fatalf("ProvisioningRunners = %d, want 1", got)
+	if len(backend.hostBatches) != 1 {
+		t.Fatalf("host batch count = %d, want 1", len(backend.hostBatches))
+	}
+	if got := *backend.hostBatches[0].ProvisioningRunners; got != 1 {
+		t.Fatalf("provisioning runners = %d, want 1 (auto-3 is running but not registered)", got)
 	}
 	if len(backend.hostBatches) != 1 {
 		t.Fatalf("host batch count = %d, want 1", len(backend.hostBatches))
@@ -709,18 +864,18 @@ func TestCollectAndPush_PushesRunnerAndHostMetricsForEachRunnerGroup(t *testing.
 	if backend.runnerBatches[0].GroupID != "typescript" || backend.runnerBatches[1].GroupID != "rust" {
 		t.Fatalf("runner group ids = %q, %q; want typescript, rust", backend.runnerBatches[0].GroupID, backend.runnerBatches[1].GroupID)
 	}
-	if got := backend.runnerBatches[0].ProvisioningRunners; got != 0 {
-		t.Fatalf("typescript provisioning runners = %d, want 0", got)
-	}
 	if got := backend.runnerBatches[1].BusyRunners; got != 1 {
 		t.Fatalf("rust busy runners = %d, want 1", got)
-	}
-	if got := backend.runnerBatches[1].ProvisioningRunners; got != 1 {
-		t.Fatalf("rust provisioning runners = %d, want 1", got)
 	}
 
 	if len(backend.hostBatches) != 2 {
 		t.Fatalf("host batch count = %d, want 2", len(backend.hostBatches))
+	}
+	if got := *backend.hostBatches[0].ProvisioningRunners; got != 0 {
+		t.Fatalf("typescript provisioning runners = %d, want 0", got)
+	}
+	if got := *backend.hostBatches[1].ProvisioningRunners; got != 1 {
+		t.Fatalf("rust provisioning runners = %d, want 1", got)
 	}
 	if backend.hostBatches[0].GroupID != "typescript" || backend.hostBatches[1].GroupID != "rust" {
 		t.Fatalf("host group ids = %q, %q; want typescript, rust", backend.hostBatches[0].GroupID, backend.hostBatches[1].GroupID)
@@ -852,7 +1007,7 @@ func TestCollectAndPush_RetriesWorkflowMetricsAfterPushFailure(t *testing.T) {
 	}
 }
 
-func TestCollectAndPush_PushesLifecycleMetricsAndIssueEventsFromLogStore(t *testing.T) {
+func TestCollectAndPush_PushesLifecycleMetricsAndLogsFromLogStore(t *testing.T) {
 	store, err := NewLogStore(t.TempDir())
 	if err != nil {
 		t.Fatalf("NewLogStore returned error: %v", err)
@@ -912,28 +1067,25 @@ func TestCollectAndPush_PushesLifecycleMetricsAndIssueEventsFromLogStore(t *test
 	if lifecycle.AvgScaleDownToScaleUpS != 300 {
 		t.Fatalf("AvgScaleDownToScaleUpS = %v, want 300", lifecycle.AvgScaleDownToScaleUpS)
 	}
-	if len(backend.issueBatches) != 1 {
-		t.Fatalf("issue batch count = %d, want 1", len(backend.issueBatches))
+	if len(backend.logBatches) != 1 {
+		t.Fatalf("log batch count = %d, want 1", len(backend.logBatches))
 	}
-	if len(backend.issueBatches[0]) != 1 {
-		t.Fatalf("issue count = %d, want 1", len(backend.issueBatches[0]))
+	if len(backend.logBatches[0]) != len(entries) {
+		t.Fatalf("log count = %d, want %d", len(backend.logBatches[0]), len(entries))
 	}
-	issue := backend.issueBatches[0][0]
-	if issue.Reason != "rate limit exceeded" {
-		t.Fatalf("issue reason = %q, want rate limit exceeded", issue.Reason)
-	}
-	if issue.Repo != "Acme/repo" {
-		t.Fatalf("issue repo = %q, want Acme/repo", issue.Repo)
+	warn := backend.logBatches[0][len(entries)-1]
+	if warn.Level != "WARN" || warn.Error != "rate limit exceeded" || warn.Repo != "Acme/repo" {
+		t.Fatalf("last log entry = %+v, want the WARN workflow-metrics entry", warn)
 	}
 }
 
-func TestCollectAndPush_DoesNotReplayIssueTransportFailuresAsIssueEvents(t *testing.T) {
+func TestCollectAndPush_DoesNotReplayLogTransportFailuresAsLogs(t *testing.T) {
 	store, err := NewLogStore(t.TempDir())
 	if err != nil {
 		t.Fatalf("NewLogStore returned error: %v", err)
 	}
 	if err := store.Record(domain.LogEntry{
-		Time:      time.Date(2026, 5, 4, 13, 0, 0, 0, time.UTC),
+		Time:      time.Now().UTC(),
 		Level:     "WARN",
 		Message:   "failed to collect workflow metrics",
 		Error:     "rate limit exceeded",
@@ -946,7 +1098,7 @@ func TestCollectAndPush_DoesNotReplayIssueTransportFailuresAsIssueEvents(t *test
 
 	logger := slog.New(NewLogHandler(slog.NewTextHandler(io.Discard, nil), store))
 	backend := &metricsRecorder{
-		issueErrs: []error{errors.New("loki unavailable")},
+		logErrs: []error{errors.New("loki unavailable")},
 	}
 	daemon := New(
 		Config{StateDir: t.TempDir()},
@@ -961,14 +1113,14 @@ func TestCollectAndPush_DoesNotReplayIssueTransportFailuresAsIssueEvents(t *test
 	daemon.collectAndPush(context.Background())
 	daemon.collectAndPush(context.Background())
 
-	if len(backend.issueBatches) != 1 {
-		t.Fatalf("issue batch count = %d, want 1", len(backend.issueBatches))
+	if len(backend.logBatches) != 1 {
+		t.Fatalf("log batch count = %d, want 1", len(backend.logBatches))
 	}
-	if len(backend.issueBatches[0]) != 1 {
-		t.Fatalf("issue count = %d, want 1", len(backend.issueBatches[0]))
+	if len(backend.logBatches[0]) != 1 {
+		t.Fatalf("log count = %d, want 1", len(backend.logBatches[0]))
 	}
-	if got := backend.issueBatches[0][0].Message; got != "failed to collect workflow metrics" {
-		t.Fatalf("issue message = %q, want failed to collect workflow metrics", got)
+	if got := backend.logBatches[0][0].Message; got != "failed to collect workflow metrics" {
+		t.Fatalf("log message = %q, want failed to collect workflow metrics", got)
 	}
 }
 
@@ -1063,5 +1215,20 @@ func TestCollectAndPush_SortsLifecycleEntriesBeforeAttribution(t *testing.T) {
 	}
 	if lifecycle.ReusedLifecyclePct != 0 {
 		t.Fatalf("ReusedLifecyclePct = %v, want 0", lifecycle.ReusedLifecyclePct)
+	}
+}
+
+func TestSelectLogEntries_DropsStaleBacklogAndDeliveryFailures(t *testing.T) {
+	newest := time.Now()
+	entries := []domain.LogEntry{
+		{Time: newest.Add(-2 * time.Hour), Level: "INFO", Message: "ancient"},
+		{Time: newest.Add(-time.Minute), Level: "INFO", Message: "recent"},
+		{Time: newest, Level: "ERROR", Message: "failed to push logs", EventType: "log_delivery"},
+	}
+
+	selected := selectLogEntries(entries)
+
+	if len(selected) != 1 || selected[0].Message != "recent" {
+		t.Fatalf("selected = %+v, want only the recent entry", selected)
 	}
 }

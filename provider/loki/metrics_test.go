@@ -342,7 +342,7 @@ func TestPushHostMetrics_LabelsGroupID(t *testing.T) {
 	}
 }
 
-func TestPushIssueEvents_UsesObservedTimestamp(t *testing.T) {
+func TestPushLogs_UsesPushTimestampAndLevelLabel(t *testing.T) {
 	var captured lokiPayload
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(&captured); err != nil {
@@ -355,34 +355,58 @@ func TestPushIssueEvents_UsesObservedTimestamp(t *testing.T) {
 	backend := New(server.URL, "user", "key", "ExampleOrg")
 	fixedNow := time.Date(2026, 7, 4, 23, 11, 0, 0, time.UTC)
 	backend.now = func() time.Time { return fixedNow }
-	observedAt := "2026-05-04T12:34:56Z"
-	issues := []domain.IssueEvent{{
-		Level:      "warn",
-		Kind:       "daemon",
-		Reason:     "rate limit exceeded",
-		Message:    "failed to collect workflow metrics",
-		ObservedAt: observedAt,
-	}}
-
-	if err := backend.PushIssueEvents(context.Background(), issues); err != nil {
-		t.Fatalf("PushIssueEvents returned error: %v", err)
+	eventTime := fixedNow.Add(-time.Hour)
+	entries := []domain.LogEntry{
+		{Time: eventTime, Level: "INFO", Message: "queued demand requires overflow"},
+		{Time: eventTime, Level: "INFO", Message: "second line"},
+		{Time: eventTime, Level: "WARN", Message: "failed to collect workflow metrics", Error: "rate limit exceeded"},
 	}
 
-	if len(captured.Streams) != 1 || len(captured.Streams[0].Values) != 1 {
-		t.Fatalf("unexpected captured payload: %+v", captured)
+	if err := backend.PushLogs(context.Background(), entries); err != nil {
+		t.Fatalf("PushLogs returned error: %v", err)
 	}
-	gotNS, err := strconv.ParseInt(captured.Streams[0].Values[0][0], 10, 64)
-	if err != nil {
-		t.Fatalf("parse timestamp: %v", err)
+
+	if len(captured.Streams) != 2 {
+		t.Fatalf("Streams len = %d, want 2", len(captured.Streams))
 	}
-	if gotNS != fixedNow.UnixNano() {
-		t.Fatalf("timestamp = %d, want %d", gotNS, fixedNow.UnixNano())
+	levels := map[string]streamCapture{}
+	for _, stream := range captured.Streams {
+		levels[stream.Stream["level"]] = streamCapture{service: stream.Stream["service"], values: stream.Values}
 	}
-	var decoded domain.IssueEvent
-	if err := json.Unmarshal([]byte(captured.Streams[0].Values[0][1]), &decoded); err != nil {
-		t.Fatalf("unmarshal issue event: %v", err)
+	if levels["info"].service != "logs" || levels["warn"].service != "logs" {
+		t.Fatalf("level labels = %+v, want info and warn on service logs", levels)
 	}
-	if decoded.ObservedAt != observedAt {
-		t.Fatalf("observed_at = %q, want %q", decoded.ObservedAt, observedAt)
+	infoStamps := parseTimestamps(t, levels["info"].values)
+	if len(infoStamps) != 2 || infoStamps[0] != fixedNow.UnixNano() || infoStamps[1] != fixedNow.UnixNano()+1 {
+		t.Fatalf("info timestamps = %v, want push-time %d then %d", infoStamps, fixedNow.UnixNano(), fixedNow.UnixNano()+1)
 	}
+	warnStamps := parseTimestamps(t, levels["warn"].values)
+	if len(warnStamps) != 1 || warnStamps[0] != fixedNow.UnixNano() {
+		t.Fatalf("warn timestamps = %v, want push-time %d", warnStamps, fixedNow.UnixNano())
+	}
+	var decoded domain.LogEntry
+	if err := json.Unmarshal([]byte(levels["warn"].values[0][1]), &decoded); err != nil {
+		t.Fatalf("unmarshal log entry: %v", err)
+	}
+	if decoded.Error != "rate limit exceeded" {
+		t.Fatalf("error = %q, want rate limit exceeded", decoded.Error)
+	}
+}
+
+type streamCapture struct {
+	service string
+	values  [][]string
+}
+
+func parseTimestamps(t *testing.T, values [][]string) []int64 {
+	t.Helper()
+	stamps := make([]int64, 0, len(values))
+	for _, value := range values {
+		got, err := strconv.ParseInt(value[0], 10, 64)
+		if err != nil {
+			t.Fatalf("parse timestamp: %v", err)
+		}
+		stamps = append(stamps, got)
+	}
+	return stamps
 }
