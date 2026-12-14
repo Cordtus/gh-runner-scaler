@@ -1,1142 +1,1224 @@
 {
-  "annotations": {
-    "list": []
-  },
-  "editable": true,
-  "graphTooltip": 1,
-  "id": null,
-  "links": [],
-  "liveNow": false,
-  "panels": [
-    {
-      "id": 1,
-      "title": "Active Runners",
-      "type": "stat",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
+ "annotations": {
+  "list": []
+ },
+ "editable": true,
+ "graphTooltip": 1,
+ "id": null,
+ "links": [],
+ "liveNow": false,
+ "panels": [
+  {
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "axisBorderShow": false,
+      "axisLabel": "Runners",
+      "drawStyle": "line",
+      "fillOpacity": 15,
+      "lineInterpolation": "stepAfter",
+      "lineWidth": 2,
+      "scaleDistribution": {
+       "type": "linear"
       },
-      "gridPos": {
-        "h": 4,
-        "w": 3,
-        "x": 0,
-        "y": 0
+      "showPoints": "auto",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "normal"
       },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum(last_over_time({job=\"gh-runner-scaler\", service=\"runner-metrics\"} | json busy_runners | unwrap busy_runners | __error__=\"\" [2m]))",
-          "queryType": "instant"
-        }
-      ],
-      "options": {
-        "colorMode": "value",
-        "graphMode": "area",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        }
-      },
-      "fieldConfig": {
-        "defaults": {},
-        "overrides": []
+      "thresholdsStyle": {
+       "mode": "off"
       }
+     }
     },
-    {
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "yellow",
-                "value": 15
-              },
-              {
-                "color": "red",
-                "value": 60
-              }
-            ]
-          },
-          "unit": "s"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 3,
-        "x": 0,
-        "y": 0
-      },
-      "id": 3,
-      "options": {
-        "colorMode": "value",
-        "graphMode": "area",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        }
-      },
-      "targets": [
-        {
-          "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"lifecycle-metrics\"} | json avg_queue_wait_s | unwrap avg_queue_wait_s | __error__=\"\" [5m])",
-          "legendFormat": "avg wait",
-          "refId": "A"
-        }
-      ],
-      "title": "Avg Queue Wait",
-      "type": "stat"
+    "overrides": []
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 0
+   },
+   "id": 48,
+   "options": {
+    "legend": {
+     "calcs": [
+      "lastNotNull",
+      "max"
+     ],
+     "displayMode": "table",
+     "placement": "bottom"
     },
-    {
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "yellow",
-                "value": 1
-              },
-              {
-                "color": "green",
-                "value": 2
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 3,
-        "x": 3,
-        "y": 0
-      },
-      "id": 4,
-      "options": {
-        "colorMode": "value",
-        "graphMode": "area",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        }
-      },
-      "targets": [
-        {
-          "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"lifecycle-metrics\"} | json avg_jobs_per_lifecycle | unwrap avg_jobs_per_lifecycle | __error__=\"\" [5m])",
-          "legendFormat": "jobs",
-          "refId": "A"
-        }
-      ],
-      "title": "Avg Jobs / Lifecycle",
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "yellow",
-                "value": 25
-              },
-              {
-                "color": "green",
-                "value": 50
-              }
-            ]
-          },
-          "unit": "percent"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 3,
-        "x": 6,
-        "y": 0
-      },
-      "id": 32,
-      "options": {
-        "colorMode": "value",
-        "graphMode": "area",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        }
-      },
-      "targets": [
-        {
-          "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"lifecycle-metrics\"} | json reused_lifecycle_pct | unwrap reused_lifecycle_pct | __error__=\"\" [5m])",
-          "legendFormat": "reuse",
-          "refId": "A"
-        }
-      ],
-      "title": "Reused Lifecycles %",
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "yellow",
-                "value": 60
-              },
-              {
-                "color": "green",
-                "value": 300
-              }
-            ]
-          },
-          "unit": "s"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 3,
-        "x": 9,
-        "y": 0
-      },
-      "id": 33,
-      "options": {
-        "colorMode": "value",
-        "graphMode": "area",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        }
-      },
-      "targets": [
-        {
-          "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"lifecycle-metrics\"} | json avg_scale_down_to_scale_up_s | unwrap avg_scale_down_to_scale_up_s | __error__=\"\" [5m])",
-          "legendFormat": "gap",
-          "refId": "A"
-        }
-      ],
-      "title": "Avg Scale-Down Gap",
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "axisBorderShow": false,
-            "axisLabel": "Runners",
-            "drawStyle": "line",
-            "fillOpacity": 15,
-            "lineInterpolation": "stepAfter",
-            "lineWidth": 2,
-            "scaleDistribution": {
-              "type": "linear"
-            },
-            "showPoints": "auto",
-            "spanNulls": false,
-            "stacking": {
-              "mode": "none"
-            },
-            "thresholdsStyle": {
-              "mode": "off"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 4
-      },
-      "id": 5,
-      "options": {
-        "legend": {
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ],
-          "displayMode": "table",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      },
-      "targets": [
-        {
-          "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"runner-metrics\"} | json busy_runners | unwrap busy_runners | __error__=\"\" [2m])",
-          "legendFormat": "{{group_id}} busy",
-          "refId": "A"
-        },
-        {
-          "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"runner-metrics\"} | json available_online_runners | unwrap available_online_runners | __error__=\"\" [2m])",
-          "legendFormat": "{{group_id}} available",
-          "refId": "B"
-        },
-        {
-          "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"runner-metrics\"} | json provisioning_runners | unwrap provisioning_runners | __error__=\"\" [2m])",
-          "legendFormat": "{{group_id}} provisioning",
-          "refId": "C"
-        },
-        {
-          "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"runner-metrics\"} | json auto_runners | unwrap auto_runners | __error__=\"\" [2m])",
-          "legendFormat": "{{group_id}} auto",
-          "refId": "D"
-        },
-        {
-          "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"runner-metrics\"} | json total_runners | unwrap total_runners | __error__=\"\" [2m])",
-          "legendFormat": "{{group_id}} total",
-          "refId": "E"
-        }
-      ],
-      "title": "Runner Capacity Over Time",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "axisBorderShow": false,
-            "axisLabel": "Seconds",
-            "drawStyle": "line",
-            "fillOpacity": 25,
-            "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "scaleDistribution": {
-              "type": "linear"
-            },
-            "showPoints": "auto",
-            "spanNulls": false,
-            "stacking": {
-              "mode": "none"
-            },
-            "thresholdsStyle": {
-              "mode": "off"
-            }
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": ".*"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "s"
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 4
-      },
-      "id": 10,
-      "options": {
-        "legend": {
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ],
-          "displayMode": "table",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      },
-      "targets": [
-        {
-          "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"lifecycle-metrics\"} | json avg_queue_wait_s | unwrap avg_queue_wait_s | __error__=\"\" [5m])",
-          "legendFormat": "avg queue wait",
-          "refId": "A"
-        },
-        {
-          "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"lifecycle-metrics\"} | json p95_queue_wait_s | unwrap p95_queue_wait_s | __error__=\"\" [5m])",
-          "legendFormat": "p95 queue wait",
-          "refId": "B"
-        },
-        {
-          "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"lifecycle-metrics\"} | json avg_scale_down_to_scale_up_s | unwrap avg_scale_down_to_scale_up_s | __error__=\"\" [5m])",
-          "legendFormat": "avg scale-down gap",
-          "refId": "C"
-        }
-      ],
-      "title": "Autoscaling Wait Trend",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "custom": {
-            "align": "auto",
-            "cellOptions": {
-              "type": "auto"
-            },
-            "inspect": false
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Value"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 90
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 12
-      },
-      "id": 44,
-      "options": {
-        "showHeader": true,
-        "sortBy": [
-          {
-            "desc": true,
-            "displayName": "Value"
-          }
-        ]
-      },
-      "targets": [
-        {
-          "expr": "topk(20, sum by (repo, branch, workflow, failed_job, failed_step, failure_reason, conclusion) (count_over_time({job=\"gh-runner-scaler\", service=\"workflow-metrics\"} | json | conclusion != \"success\" | conclusion != \"neutral\" | conclusion != \"skipped\" [30d])))",
-          "queryType": "instant",
-          "refId": "A"
-        }
-      ],
-      "title": "Workflow Failure Hotspots (30d)",
-      "type": "table"
-    },
-    {
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "custom": {
-            "align": "auto",
-            "cellOptions": {
-              "type": "auto"
-            },
-            "inspect": false
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Value"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 90
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 12
-      },
-      "id": 45,
-      "options": {
-        "showHeader": true,
-        "sortBy": [
-          {
-            "desc": true,
-            "displayName": "Value"
-          }
-        ]
-      },
-      "targets": [
-        {
-          "expr": "topk(20, sum by (level, reason, event_type, action, repo, branch, workflow, job) (count_over_time({job=\"gh-runner-scaler\", service=\"issue-events\"} != \"listing runners:\" | json [30d])))",
-          "queryType": "instant",
-          "refId": "A"
-        }
-      ],
-      "title": "Actionable Daemon Issue Counts (30d)",
-      "type": "table"
-    },
-    {
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "custom": {
-            "align": "auto",
-            "cellOptions": {
-              "type": "auto"
-            },
-            "inspect": false
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "conclusion"
-            },
-            "properties": [
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-text"
-                }
-              },
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "success": {
-                        "color": "green",
-                        "text": "success"
-                      },
-                      "failure": {
-                        "color": "red",
-                        "text": "failure"
-                      },
-                      "cancelled": {
-                        "color": "orange",
-                        "text": "cancelled"
-                      },
-                      "timed_out": {
-                        "color": "red",
-                        "text": "timed_out"
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "duration_s"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "s"
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 20
-      },
-      "id": 11,
-      "options": {
-        "showHeader": true,
-        "sortBy": [
-          {
-            "desc": true,
-            "displayName": "completed_at"
-          }
-        ]
-      },
-      "targets": [
-        {
-          "expr": "{job=\"gh-runner-scaler\", service=\"workflow-metrics\"}",
-          "refId": "A"
-        }
-      ],
-      "title": "Recent Workflow Runs",
-      "transformations": [
-        {
-          "id": "extractFields",
-          "options": {
-            "source": "Line"
-          }
-        },
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Line": true,
-              "Time": true,
-              "id": true,
-              "labelTypes": true,
-              "labels": true,
-              "spanID": true,
-              "traceID": true,
-              "traceID (field)": true,
-              "detected_level": true,
-              "tsNs": true,
-              "run_attempt": true,
-              "run_id": true
-            },
-            "renameByName": {}
-          }
-        }
-      ],
-      "type": "table"
-    },
-    {
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "custom": {
-            "align": "auto",
-            "cellOptions": {
-              "type": "auto"
-            },
-            "inspect": false
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "level"
-            },
-            "properties": [
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-text"
-                }
-              },
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "warn": {
-                        "color": "yellow",
-                        "text": "warn"
-                      },
-                      "error": {
-                        "color": "red",
-                        "text": "error"
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 20
-      },
-      "id": 6,
-      "options": {
-        "showHeader": true,
-        "sortBy": [
-          {
-            "desc": true,
-            "displayName": "observed_at"
-          }
-        ]
-      },
-      "targets": [
-        {
-          "expr": "{job=\"gh-runner-scaler\", service=\"issue-events\"} != \"listing runners:\"",
-          "refId": "A"
-        }
-      ],
-      "title": "Recent Actionable Daemon Issues",
-      "transformations": [
-        {
-          "id": "extractFields",
-          "options": {
-            "source": "Line"
-          }
-        },
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Line": true,
-              "Time": true,
-              "id": true,
-              "labelTypes": true,
-              "labels": true,
-              "spanID": true,
-              "traceID": true,
-              "traceID (field)": true,
-              "detected_level": true,
-              "tsNs": true
-            },
-            "renameByName": {}
-          }
-        }
-      ],
-      "type": "table"
-    },
-    {
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "custom": {
-            "align": "auto",
-            "cellOptions": {
-              "type": "auto"
-            },
-            "inspect": false
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "level"
-            },
-            "properties": [
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-text"
-                }
-              },
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "warn": {
-                        "color": "yellow",
-                        "text": "warn"
-                      },
-                      "error": {
-                        "color": "red",
-                        "text": "error"
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 24,
-        "x": 0,
-        "y": 28
-      },
-      "id": 46,
-      "options": {
-        "showHeader": true,
-        "sortBy": [
-          {
-            "desc": true,
-            "displayName": "observed_at"
-          }
-        ]
-      },
-      "targets": [
-        {
-          "expr": "{job=\"gh-runner-scaler\", service=\"issue-events\"} |= \"listing runners:\"",
-          "refId": "A"
-        }
-      ],
-      "title": "Recent GitHub Runner Inventory Errors",
-      "transformations": [
-        {
-          "id": "extractFields",
-          "options": {
-            "source": "Line"
-          }
-        },
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Line": true,
-              "Time": true,
-              "id": true,
-              "labelTypes": true,
-              "labels": true,
-              "spanID": true,
-              "traceID": true,
-              "traceID (field)": true,
-              "detected_level": true,
-              "tsNs": true
-            },
-            "renameByName": {}
-          }
-        }
-      ],
-      "type": "table"
-    },
-    {
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "axisBorderShow": false,
-            "axisLabel": "GB",
-            "drawStyle": "line",
-            "fillOpacity": 20,
-            "lineInterpolation": "linear",
-            "lineWidth": 2,
-            "scaleDistribution": {
-              "type": "linear"
-            },
-            "showPoints": "auto",
-            "spanNulls": false,
-            "stacking": {
-              "mode": "none"
-            },
-            "thresholdsStyle": {
-              "mode": "off"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 7,
-        "w": 12,
-        "x": 0,
-        "y": 36
-      },
-      "id": 22,
-      "options": {
-        "legend": {
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ],
-          "displayMode": "table",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      },
-      "targets": [
-        {
-          "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"host-metrics\"} | json cache_pool_used_gb | unwrap cache_pool_used_gb | __error__=\"\" [2m])",
-          "legendFormat": "{{group_id}} used",
-          "refId": "A"
-        },
-        {
-          "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"host-metrics\"} | json cache_pool_total_gb | unwrap cache_pool_total_gb | __error__=\"\" [2m])",
-          "legendFormat": "{{group_id}} total",
-          "refId": "B"
-        }
-      ],
-      "title": "Cache Pool Storage",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "axisBorderShow": false,
-            "axisLabel": "Containers",
-            "drawStyle": "bars",
-            "fillOpacity": 50,
-            "lineInterpolation": "linear",
-            "lineWidth": 2,
-            "scaleDistribution": {
-              "type": "linear"
-            },
-            "showPoints": "auto",
-            "spanNulls": false,
-            "stacking": {
-              "mode": "none"
-            },
-            "thresholdsStyle": {
-              "mode": "off"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 7,
-        "w": 12,
-        "x": 12,
-        "y": 36
-      },
-      "id": 23,
-      "options": {
-        "legend": {
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ],
-          "displayMode": "table",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      },
-      "targets": [
-        {
-          "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"host-metrics\"} | json runner_containers_running | unwrap runner_containers_running | __error__=\"\" [2m])",
-          "legendFormat": "{{group_id}} running",
-          "refId": "A"
-        },
-        {
-          "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"host-metrics\"} | json runner_containers_stopped | unwrap runner_containers_stopped | __error__=\"\" [2m])",
-          "legendFormat": "{{group_id}} stopped",
-          "refId": "B"
-        }
-      ],
-      "title": "Managed Runner Containers",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "axisLabel": "Runners / jobs",
-            "drawStyle": "line",
-            "fillOpacity": 20,
-            "lineWidth": 2,
-            "showPoints": "auto",
-            "stacking": {
-              "mode": "none"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 7,
-        "w": 24,
-        "x": 0,
-        "y": 43
-      },
-      "id": 47,
-      "options": {
-        "legend": {
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ],
-          "displayMode": "table",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      },
-      "targets": [
-        {
-          "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"runner-metrics\"} | json queued_jobs | unwrap queued_jobs | __error__=\"\" [2m])",
-          "legendFormat": "{{group_id}} queued",
-          "refId": "A"
-        },
-        {
-          "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"runner-metrics\"} | json overflow_runners | unwrap overflow_runners | __error__=\"\" [2m])",
-          "legendFormat": "{{group_id}} overflow",
-          "refId": "B"
-        },
-        {
-          "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"runner-metrics\"} | json baseline_online | label_format baseline_online_num=`{{ if eq .baseline_online \"true\" }}1{{ else }}0{{ end }}` | unwrap baseline_online_num | __error__=\"\" [2m])",
-          "legendFormat": "{{group_id}} baseline online",
-          "refId": "C"
-        }
-      ],
-      "title": "Demand, Baseline, and Overflow",
-      "type": "timeseries"
+    "tooltip": {
+     "mode": "multi"
     }
-  ],
-  "refresh": "1m",
-  "time": {
-    "from": "now-6h",
-    "to": "now"
+   },
+   "targets": [
+    {
+     "expr": "sum(last_over_time({job=\"gh-runner-scaler\", service=\"runner-metrics\"} | json busy_runners | unwrap busy_runners | __error__=\"\" [2m]))",
+     "legendFormat": "active (running job)",
+     "refId": "A"
+    },
+    {
+     "expr": "sum(last_over_time({job=\"gh-runner-scaler\", service=\"runner-metrics\"} | json idle_runners | unwrap idle_runners | __error__=\"\" [2m]))",
+     "legendFormat": "idle ready",
+     "refId": "B"
+    },
+    {
+     "expr": "sum(last_over_time({job=\"gh-runner-scaler\", service=\"host-metrics\"} | json provisioning_runners | unwrap provisioning_runners | __error__=\"\" [2m]))",
+     "legendFormat": "provisioning",
+     "refId": "C"
+    },
+    {
+     "expr": "sum(last_over_time({job=\"gh-runner-scaler\", service=\"host-metrics\"} | json runner_containers_stopped | unwrap runner_containers_stopped | __error__=\"\" [2m]))",
+     "legendFormat": "cleaning up (awaiting teardown)",
+     "refId": "D"
+    },
+    {
+     "expr": "sum(last_over_time({job=\"gh-runner-scaler\", service=\"runner-metrics\"} | json offline_runners | unwrap offline_runners | __error__=\"\" [2m]))",
+     "legendFormat": "offline",
+     "refId": "E"
+    }
+   ],
+   "title": "Runners by State",
+   "type": "timeseries"
   },
-  "timepicker": {},
-  "title": "GitHub Runner Scaler"
+  {
+   "id": 1,
+   "title": "Active Runners",
+   "type": "stat",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 3,
+    "x": 12,
+    "y": 0
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(last_over_time({job=\"gh-runner-scaler\", service=\"runner-metrics\"} | json busy_runners | unwrap busy_runners | __error__=\"\" [2m]))",
+     "queryType": "instant"
+    }
+   ],
+   "options": {
+    "colorMode": "value",
+    "graphMode": "area",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    }
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   }
+  },
+  {
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "yellow",
+        "value": 1
+       },
+       {
+        "color": "green",
+        "value": 2
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 3,
+    "x": 15,
+    "y": 0
+   },
+   "id": 4,
+   "options": {
+    "colorMode": "value",
+    "graphMode": "area",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    }
+   },
+   "targets": [
+    {
+     "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"lifecycle-metrics\"} | json avg_jobs_per_lifecycle | unwrap avg_jobs_per_lifecycle | __error__=\"\" [5m])",
+     "legendFormat": "jobs",
+     "refId": "A"
+    }
+   ],
+   "title": "Avg Jobs / Lifecycle",
+   "type": "stat"
+  },
+  {
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "yellow",
+        "value": 15
+       },
+       {
+        "color": "red",
+        "value": 60
+       }
+      ]
+     },
+     "unit": "s"
+    },
+    "overrides": []
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 3,
+    "x": 18,
+    "y": 0
+   },
+   "id": 3,
+   "options": {
+    "colorMode": "value",
+    "graphMode": "area",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    }
+   },
+   "targets": [
+    {
+     "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"lifecycle-metrics\"} | json avg_queue_wait_s | unwrap avg_queue_wait_s | __error__=\"\" [5m])",
+     "legendFormat": "avg wait",
+     "refId": "A"
+    }
+   ],
+   "title": "Avg Queue Wait",
+   "type": "stat"
+  },
+  {
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "yellow",
+        "value": 60
+       },
+       {
+        "color": "green",
+        "value": 300
+       }
+      ]
+     },
+     "unit": "s"
+    },
+    "overrides": []
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 3,
+    "x": 21,
+    "y": 0
+   },
+   "id": 33,
+   "options": {
+    "colorMode": "value",
+    "graphMode": "area",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    }
+   },
+   "targets": [
+    {
+     "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"lifecycle-metrics\"} | json avg_scale_down_to_scale_up_s | unwrap avg_scale_down_to_scale_up_s | __error__=\"\" [5m])",
+     "legendFormat": "gap",
+     "refId": "A"
+    }
+   ],
+   "title": "Avg Scale-Down Gap",
+   "type": "stat"
+  },
+  {
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "yellow",
+        "value": 25
+       },
+       {
+        "color": "green",
+        "value": 50
+       }
+      ]
+     },
+     "unit": "percent"
+    },
+    "overrides": []
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 3,
+    "x": 12,
+    "y": 4
+   },
+   "id": 32,
+   "options": {
+    "colorMode": "value",
+    "graphMode": "area",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    }
+   },
+   "targets": [
+    {
+     "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"lifecycle-metrics\"} | json reused_lifecycle_pct | unwrap reused_lifecycle_pct | __error__=\"\" [5m])",
+     "legendFormat": "reuse",
+     "refId": "A"
+    }
+   ],
+   "title": "Reused Lifecycles %",
+   "type": "stat"
+  },
+  {
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "axisBorderShow": false,
+      "axisLabel": "Runners",
+      "drawStyle": "line",
+      "fillOpacity": 15,
+      "lineInterpolation": "stepAfter",
+      "lineWidth": 2,
+      "scaleDistribution": {
+       "type": "linear"
+      },
+      "showPoints": "auto",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "none"
+      },
+      "thresholdsStyle": {
+       "mode": "off"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 12
+   },
+   "id": 5,
+   "options": {
+    "legend": {
+     "calcs": [
+      "lastNotNull",
+      "max"
+     ],
+     "displayMode": "table",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"runner-metrics\"} | json busy_runners | unwrap busy_runners | __error__=\"\" [2m])",
+     "legendFormat": "{{group_id}} busy",
+     "refId": "A"
+    },
+    {
+     "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"runner-metrics\"} | json available_online_runners | unwrap available_online_runners | __error__=\"\" [2m])",
+     "legendFormat": "{{group_id}} available",
+     "refId": "B"
+    },
+    {
+     "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"runner-metrics\"} | json provisioning_runners | unwrap provisioning_runners | __error__=\"\" [2m])",
+     "legendFormat": "{{group_id}} provisioning",
+     "refId": "C"
+    },
+    {
+     "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"runner-metrics\"} | json auto_runners | unwrap auto_runners | __error__=\"\" [2m])",
+     "legendFormat": "{{group_id}} auto",
+     "refId": "D"
+    },
+    {
+     "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"runner-metrics\"} | json total_runners | unwrap total_runners | __error__=\"\" [2m])",
+     "legendFormat": "{{group_id}} total",
+     "refId": "E"
+    }
+   ],
+   "title": "Runner Capacity Over Time",
+   "type": "timeseries"
+  },
+  {
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "axisBorderShow": false,
+      "axisLabel": "Seconds",
+      "drawStyle": "line",
+      "fillOpacity": 25,
+      "lineInterpolation": "smooth",
+      "lineWidth": 2,
+      "scaleDistribution": {
+       "type": "linear"
+      },
+      "showPoints": "auto",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "none"
+      },
+      "thresholdsStyle": {
+       "mode": "off"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": ".*"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "s"
+       }
+      ]
+     }
+    ]
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 12
+   },
+   "id": 10,
+   "options": {
+    "legend": {
+     "calcs": [
+      "lastNotNull",
+      "max"
+     ],
+     "displayMode": "table",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"lifecycle-metrics\"} | json avg_queue_wait_s | unwrap avg_queue_wait_s | __error__=\"\" [5m])",
+     "legendFormat": "avg queue wait",
+     "refId": "A"
+    },
+    {
+     "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"lifecycle-metrics\"} | json p95_queue_wait_s | unwrap p95_queue_wait_s | __error__=\"\" [5m])",
+     "legendFormat": "p95 queue wait",
+     "refId": "B"
+    },
+    {
+     "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"lifecycle-metrics\"} | json avg_scale_down_to_scale_up_s | unwrap avg_scale_down_to_scale_up_s | __error__=\"\" [5m])",
+     "legendFormat": "avg scale-down gap",
+     "refId": "C"
+    }
+   ],
+   "title": "Autoscaling Wait Trend",
+   "type": "timeseries"
+  },
+  {
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "thresholds"
+     },
+     "custom": {
+      "align": "auto",
+      "cellOptions": {
+       "type": "auto"
+      },
+      "inspect": false
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Value"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 90
+       }
+      ]
+     }
+    ]
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 20
+   },
+   "id": 44,
+   "options": {
+    "showHeader": true,
+    "sortBy": [
+     {
+      "desc": true,
+      "displayName": "Value"
+     }
+    ]
+   },
+   "targets": [
+    {
+     "expr": "topk(20, sum by (repo, branch, workflow, failed_job, failed_step, failure_reason, conclusion) (count_over_time({job=\"gh-runner-scaler\", service=\"workflow-metrics\"} | json | conclusion != \"success\" | conclusion != \"neutral\" | conclusion != \"skipped\" [30d])))",
+     "queryType": "instant",
+     "refId": "A"
+    }
+   ],
+   "title": "Workflow Failure Hotspots (30d)",
+   "type": "table"
+  },
+  {
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "thresholds"
+     },
+     "custom": {
+      "align": "auto",
+      "cellOptions": {
+       "type": "auto"
+      },
+      "inspect": false
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Value"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 90
+       }
+      ]
+     }
+    ]
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 20
+   },
+   "id": 45,
+   "options": {
+    "showHeader": true,
+    "sortBy": [
+     {
+      "desc": true,
+      "displayName": "Value"
+     }
+    ]
+   },
+   "targets": [
+    {
+     "expr": "topk(20, sum by (level, reason, event_type, action, repo, branch, workflow, job) (count_over_time({job=\"gh-runner-scaler\", service=\"issue-events\"} != \"listing runners:\" | json [30d])))",
+     "queryType": "instant",
+     "refId": "A"
+    }
+   ],
+   "title": "Actionable Daemon Issue Counts (30d)",
+   "type": "table"
+  },
+  {
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "thresholds"
+     },
+     "custom": {
+      "align": "auto",
+      "cellOptions": {
+       "type": "auto"
+      },
+      "inspect": false
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "conclusion"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-text"
+        }
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "success": {
+            "color": "green",
+            "text": "success"
+           },
+           "failure": {
+            "color": "red",
+            "text": "failure"
+           },
+           "cancelled": {
+            "color": "orange",
+            "text": "cancelled"
+           },
+           "timed_out": {
+            "color": "red",
+            "text": "timed_out"
+           }
+          }
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "duration_s"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "s"
+       }
+      ]
+     }
+    ]
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 28
+   },
+   "id": 11,
+   "options": {
+    "showHeader": true,
+    "sortBy": [
+     {
+      "desc": true,
+      "displayName": "completed_at"
+     }
+    ]
+   },
+   "targets": [
+    {
+     "expr": "{job=\"gh-runner-scaler\", service=\"workflow-metrics\"}",
+     "refId": "A"
+    }
+   ],
+   "title": "Recent Workflow Runs",
+   "transformations": [
+    {
+     "id": "extractFields",
+     "options": {
+      "source": "Line"
+     }
+    },
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Line": true,
+       "Time": true,
+       "id": true,
+       "labelTypes": true,
+       "labels": true,
+       "spanID": true,
+       "traceID": true,
+       "traceID (field)": true,
+       "detected_level": true,
+       "tsNs": true,
+       "run_attempt": true,
+       "run_id": true
+      },
+      "renameByName": {}
+     }
+    }
+   ],
+   "type": "table"
+  },
+  {
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "thresholds"
+     },
+     "custom": {
+      "align": "auto",
+      "cellOptions": {
+       "type": "auto"
+      },
+      "inspect": false
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "level"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-text"
+        }
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "warn": {
+            "color": "yellow",
+            "text": "warn"
+           },
+           "error": {
+            "color": "red",
+            "text": "error"
+           }
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 28
+   },
+   "id": 6,
+   "options": {
+    "showHeader": true,
+    "sortBy": [
+     {
+      "desc": true,
+      "displayName": "observed_at"
+     }
+    ]
+   },
+   "targets": [
+    {
+     "expr": "{job=\"gh-runner-scaler\", service=\"issue-events\"} != \"listing runners:\"",
+     "refId": "A"
+    }
+   ],
+   "title": "Recent Actionable Daemon Issues",
+   "transformations": [
+    {
+     "id": "extractFields",
+     "options": {
+      "source": "Line"
+     }
+    },
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Line": true,
+       "Time": true,
+       "id": true,
+       "labelTypes": true,
+       "labels": true,
+       "spanID": true,
+       "traceID": true,
+       "traceID (field)": true,
+       "detected_level": true,
+       "tsNs": true
+      },
+      "renameByName": {}
+     }
+    }
+   ],
+   "type": "table"
+  },
+  {
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "thresholds"
+     },
+     "custom": {
+      "align": "auto",
+      "cellOptions": {
+       "type": "auto"
+      },
+      "inspect": false
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "level"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-text"
+        }
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "warn": {
+            "color": "yellow",
+            "text": "warn"
+           },
+           "error": {
+            "color": "red",
+            "text": "error"
+           }
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 24,
+    "x": 0,
+    "y": 36
+   },
+   "id": 46,
+   "options": {
+    "showHeader": true,
+    "sortBy": [
+     {
+      "desc": true,
+      "displayName": "observed_at"
+     }
+    ]
+   },
+   "targets": [
+    {
+     "expr": "{job=\"gh-runner-scaler\", service=\"issue-events\"} |= \"listing runners:\"",
+     "refId": "A"
+    }
+   ],
+   "title": "Recent GitHub Runner Inventory Errors",
+   "transformations": [
+    {
+     "id": "extractFields",
+     "options": {
+      "source": "Line"
+     }
+    },
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Line": true,
+       "Time": true,
+       "id": true,
+       "labelTypes": true,
+       "labels": true,
+       "spanID": true,
+       "traceID": true,
+       "traceID (field)": true,
+       "detected_level": true,
+       "tsNs": true
+      },
+      "renameByName": {}
+     }
+    }
+   ],
+   "type": "table"
+  },
+  {
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "axisBorderShow": false,
+      "axisLabel": "GB",
+      "drawStyle": "line",
+      "fillOpacity": 20,
+      "lineInterpolation": "linear",
+      "lineWidth": 2,
+      "scaleDistribution": {
+       "type": "linear"
+      },
+      "showPoints": "auto",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "none"
+      },
+      "thresholdsStyle": {
+       "mode": "off"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "gridPos": {
+    "h": 7,
+    "w": 12,
+    "x": 0,
+    "y": 44
+   },
+   "id": 22,
+   "options": {
+    "legend": {
+     "calcs": [
+      "lastNotNull",
+      "max"
+     ],
+     "displayMode": "table",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"host-metrics\"} | json cache_pool_used_gb | unwrap cache_pool_used_gb | __error__=\"\" [2m])",
+     "legendFormat": "{{group_id}} used",
+     "refId": "A"
+    },
+    {
+     "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"host-metrics\"} | json cache_pool_total_gb | unwrap cache_pool_total_gb | __error__=\"\" [2m])",
+     "legendFormat": "{{group_id}} total",
+     "refId": "B"
+    }
+   ],
+   "title": "Cache Pool Storage",
+   "type": "timeseries"
+  },
+  {
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "axisBorderShow": false,
+      "axisLabel": "Containers",
+      "drawStyle": "bars",
+      "fillOpacity": 50,
+      "lineInterpolation": "linear",
+      "lineWidth": 2,
+      "scaleDistribution": {
+       "type": "linear"
+      },
+      "showPoints": "auto",
+      "spanNulls": false,
+      "stacking": {
+       "mode": "none"
+      },
+      "thresholdsStyle": {
+       "mode": "off"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "gridPos": {
+    "h": 7,
+    "w": 12,
+    "x": 12,
+    "y": 44
+   },
+   "id": 23,
+   "options": {
+    "legend": {
+     "calcs": [
+      "lastNotNull",
+      "max"
+     ],
+     "displayMode": "table",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"host-metrics\"} | json runner_containers_running | unwrap runner_containers_running | __error__=\"\" [2m])",
+     "legendFormat": "{{group_id}} running",
+     "refId": "A"
+    },
+    {
+     "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"host-metrics\"} | json runner_containers_stopped | unwrap runner_containers_stopped | __error__=\"\" [2m])",
+     "legendFormat": "{{group_id}} stopped",
+     "refId": "B"
+    }
+   ],
+   "title": "Managed Runner Containers",
+   "type": "timeseries"
+  },
+  {
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "axisLabel": "Runners / jobs",
+      "drawStyle": "line",
+      "fillOpacity": 20,
+      "lineWidth": 2,
+      "showPoints": "auto",
+      "stacking": {
+       "mode": "none"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "gridPos": {
+    "h": 7,
+    "w": 24,
+    "x": 0,
+    "y": 51
+   },
+   "id": 47,
+   "options": {
+    "legend": {
+     "calcs": [
+      "lastNotNull",
+      "max"
+     ],
+     "displayMode": "table",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"runner-metrics\"} | json queued_jobs | unwrap queued_jobs | __error__=\"\" [2m])",
+     "legendFormat": "{{group_id}} queued",
+     "refId": "A"
+    },
+    {
+     "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"runner-metrics\"} | json overflow_runners | unwrap overflow_runners | __error__=\"\" [2m])",
+     "legendFormat": "{{group_id}} overflow",
+     "refId": "B"
+    },
+    {
+     "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"runner-metrics\"} | json baseline_online | label_format baseline_online_num=`{{ if eq .baseline_online \"true\" }}1{{ else }}0{{ end }}` | unwrap baseline_online_num | __error__=\"\" [2m])",
+     "legendFormat": "{{group_id}} baseline online",
+     "refId": "C"
+    }
+   ],
+   "title": "Demand, Baseline, and Overflow",
+   "type": "timeseries"
+  }
+ ],
+ "refresh": "1m",
+ "time": {
+  "from": "now-6h",
+  "to": "now"
+ },
+ "timepicker": {},
+ "title": "GitHub Runner Scaler"
 }
