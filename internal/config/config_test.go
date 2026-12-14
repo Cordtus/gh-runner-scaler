@@ -366,12 +366,13 @@ func TestValidate_SharedPrefixClassesMustSharePoolCap(t *testing.T) {
 		t.Fatal("expected shared-prefix idle-timeout validation error, got nil")
 	}
 
-	// A divergent template mixes base images inside one sequence: reject
-	// it even when caps and timeouts agree.
+	// A divergent template is allowed: clone names and static addresses come
+	// from the shared sequence, so mixed-template pools are safe. Classes
+	// use it to route heavy-dependency jobs to their own template.
 	cfg.RunnerClasses[1].IdleTimeout.Duration = cfg.RunnerClasses[0].IdleTimeout.Duration
 	cfg.RunnerClasses[1].Template = "template-three"
-	if err := validate(cfg); err == nil {
-		t.Fatal("expected shared-prefix template validation error, got nil")
+	if err := validate(cfg); err != nil {
+		t.Fatalf("validate mixed-template shared pool error = %v", err)
 	}
 }
 

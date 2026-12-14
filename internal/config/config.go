@@ -401,9 +401,12 @@ func validate(cfg *Config) error {
 	}
 	// Classes sharing a prefix share one overflow pool: they must agree on
 	// its capacity AND its lifecycle so no sibling ages the pool out.
+	// Templates may differ per class: clone names and static addresses come
+	// from the shared sequence (unique regardless of source template), and
+	// each clone's template is chosen by its own class (mixed-template
+	// pools are how specialized classes avoid heavy per-job installs).
 	poolCaps := make(map[string]int)
 	poolIdle := make(map[string]time.Duration)
-	poolTemplates := make(map[string]string)
 	for _, class := range classes {
 		if previous, exists := poolCaps[class.Prefix]; exists && previous != class.MaxAutoRunners {
 			return fmt.Errorf("runner classes sharing prefix %s must declare the same max_auto_runners (%d vs %d on %s)", class.Prefix, previous, class.MaxAutoRunners, class.ID)
@@ -411,12 +414,8 @@ func validate(cfg *Config) error {
 		if previous, exists := poolIdle[class.Prefix]; exists && previous != class.IdleTimeout {
 			return fmt.Errorf("runner classes sharing prefix %s must declare the same idle_timeout (%v vs %v on %s)", class.Prefix, previous, class.IdleTimeout, class.ID)
 		}
-		if previous, exists := poolTemplates[class.Prefix]; exists && previous != class.Template {
-			return fmt.Errorf("runner classes sharing prefix %s must declare the same template (%q vs %q on %s)", class.Prefix, previous, class.Template, class.ID)
-		}
 		poolCaps[class.Prefix] = class.MaxAutoRunners
 		poolIdle[class.Prefix] = class.IdleTimeout
-		poolTemplates[class.Prefix] = class.Template
 	}
 	// The baseline container may live inside a class's managed prefix (a
 	// generic pool names the permanent runner gh-runner-1 under prefix
