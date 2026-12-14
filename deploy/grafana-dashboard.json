@@ -416,8 +416,8 @@
      "refId": "B"
     },
     {
-     "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"runner-metrics\"} | json provisioning_runners | unwrap provisioning_runners | __error__=\"\" [2m])",
-     "legendFormat": "{{group_id}} provisioning",
+     "expr": "sum(last_over_time({job=\"gh-runner-scaler\", service=\"host-metrics\"} | json provisioning_runners | unwrap provisioning_runners | __error__=\"\" [2m]))",
+     "legendFormat": "provisioning (pool)",
      "refId": "C"
     },
     {
@@ -647,7 +647,7 @@
    },
    "targets": [
     {
-     "expr": "topk(20, sum by (level, reason, event_type, action, repo, branch, workflow, job) (count_over_time({job=\"gh-runner-scaler\", service=\"issue-events\"} != \"listing runners:\" | json [30d])))",
+     "expr": "topk(20, sum by (level, reason, event_type, action, repo, branch, workflow, job) (count_over_time({job=\"gh-runner-scaler\", service=\"logs\"} != \"listing runners:\" | json [30d])))",
      "queryType": "instant",
      "refId": "A"
     }
@@ -870,7 +870,7 @@
    },
    "targets": [
     {
-     "expr": "{job=\"gh-runner-scaler\", service=\"issue-events\"} != \"listing runners:\"",
+     "expr": "{job=\"gh-runner-scaler\", service=\"logs\"} != \"listing runners:\"",
      "refId": "A"
     }
    ],
@@ -983,7 +983,7 @@
    },
    "targets": [
     {
-     "expr": "{job=\"gh-runner-scaler\", service=\"issue-events\"} |= \"listing runners:\"",
+     "expr": "{job=\"gh-runner-scaler\", service=\"logs\"} |= \"listing runners:\"",
      "refId": "A"
     }
    ],
