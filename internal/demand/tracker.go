@@ -17,8 +17,18 @@ import (
 
 type Clock func() time.Time
 
+// trackedJob pairs a queued job with the last time the scaler observed it.
+// Expiry runs on ObservedAt, never on the job's GitHub enqueue time: a job
+// that has been queued on GitHub for many hours is MORE demand, not less,
+// and expiring on QueuedAt re-prunes it instantly after every audit
+// refresh (cosmoclerk job invisible to demand for 18h, 2026-12-14).
+type trackedJob struct {
+	Job        domain.QueuedJob `json:"job"`
+	ObservedAt time.Time        `json:"observed_at"`
+}
+
 type persistedState struct {
-	Groups map[string]map[int64]domain.QueuedJob `json:"groups"`
+	Groups map[string]map[int64]trackedJob `json:"groups"`
 }
 
 // Tracker stores demand by runner group and job ID.
@@ -46,7 +56,7 @@ func NewTracker(path string, ttl time.Duration, now Clock) (*Tracker, error) {
 		ttl:  ttl,
 		now:  now,
 		state: persistedState{
-			Groups: make(map[string]map[int64]domain.QueuedJob),
+			Groups: make(map[string]map[int64]trackedJob),
 		},
 	}
 	data, err := os.ReadFile(path)
@@ -57,10 +67,34 @@ func NewTracker(path string, ttl time.Duration, now Clock) (*Tracker, error) {
 		return nil, fmt.Errorf("read demand state: %w", err)
 	}
 	if err := json.Unmarshal(data, &tracker.state); err != nil {
-		return nil, fmt.Errorf("decode demand state: %w", err)
+		// Migration: state written before the observed_at field holds bare
+		// jobs. Treat each as freshly observed so an upgrade does not purge
+		// live demand.
+		var legacy struct {
+			Groups map[string]map[int64]domain.QueuedJob `json:"groups"`
+		}
+		if legacyErr := json.Unmarshal(data, &legacy); legacyErr != nil {
+			return nil, fmt.Errorf("decode demand state: %w", err)
+		}
+		tracker.state.Groups = make(map[string]map[int64]trackedJob, len(legacy.Groups))
+		for groupID, jobs := range legacy.Groups {
+			group := make(map[int64]trackedJob, len(jobs))
+			for jobID, job := range jobs {
+				group[jobID] = trackedJob{Job: job, ObservedAt: tracker.now()}
+			}
+			tracker.state.Groups[groupID] = group
+		}
 	}
 	if tracker.state.Groups == nil {
-		tracker.state.Groups = make(map[string]map[int64]domain.QueuedJob)
+		tracker.state.Groups = make(map[string]map[int64]trackedJob)
+	}
+	for _, jobs := range tracker.state.Groups {
+		for jobID, entry := range jobs {
+			if entry.ObservedAt.IsZero() {
+				entry.ObservedAt = tracker.now()
+				jobs[jobID] = entry
+			}
+		}
 	}
 	tracker.pruneLocked()
 	return tracker, nil
@@ -81,9 +115,11 @@ func (t *Tracker) Queue(groupID string, job domain.QueuedJob) error {
 		job.QueuedAt = t.now()
 	}
 	if t.state.Groups[groupID] == nil {
-		t.state.Groups[groupID] = make(map[int64]domain.QueuedJob)
+		t.state.Groups[groupID] = make(map[int64]trackedJob)
 	}
-	t.state.Groups[groupID][job.ID] = job
+	// A webhook re-observation is fresh interest even for a job GitHub
+	// queued long ago.
+	t.state.Groups[groupID][job.ID] = trackedJob{Job: job, ObservedAt: t.now()}
 	return t.persistLocked()
 }
 
@@ -109,7 +145,7 @@ func (t *Tracker) Replace(groupID string, jobs []domain.QueuedJob) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.pruneLocked()
-	replacement := make(map[int64]domain.QueuedJob, len(jobs))
+	replacement := make(map[int64]trackedJob, len(jobs))
 	for _, job := range jobs {
 		if job.ID == 0 {
 			continue
@@ -117,7 +153,8 @@ func (t *Tracker) Replace(groupID string, jobs []domain.QueuedJob) error {
 		if job.QueuedAt.IsZero() {
 			job.QueuedAt = t.now()
 		}
-		replacement[job.ID] = job
+		// The audit just confirmed the job is still queued: fresh interest.
+		replacement[job.ID] = trackedJob{Job: job, ObservedAt: t.now()}
 	}
 	if len(replacement) == 0 {
 		delete(t.state.Groups, groupID)
@@ -135,8 +172,8 @@ func (t *Tracker) Snapshot(groupID string) domain.CapacityDemand {
 	jobs := t.state.Groups[groupID]
 	demand := domain.CapacityDemand{QueuedJobs: len(jobs)}
 	now := t.now()
-	for _, job := range jobs {
-		age := now.Sub(job.QueuedAt)
+	for _, entry := range jobs {
+		age := now.Sub(entry.Job.QueuedAt)
 		if age > demand.OldestAge {
 			demand.OldestAge = age
 		}
@@ -162,8 +199,8 @@ func (t *Tracker) ActiveGroups() []string {
 func (t *Tracker) pruneLocked() {
 	cutoff := t.now().Add(-t.ttl)
 	for groupID, jobs := range t.state.Groups {
-		for jobID, job := range jobs {
-			if job.QueuedAt.Before(cutoff) {
+		for jobID, entry := range jobs {
+			if entry.ObservedAt.Before(cutoff) {
 				delete(jobs, jobID)
 			}
 		}

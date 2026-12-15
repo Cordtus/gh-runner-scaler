@@ -634,8 +634,13 @@ func (r *Reconciler) scaleDown(ctx context.Context, name string, runners []domai
 
 	if running {
 		// Stop and uninstall the service before config.sh removes the registration.
+		// A container whose provisioning never completed (materializing copy,
+		// failed config.sh) has no svc.sh at all: skip the service steps and
+		// let the deregistration + container cleanup finish the teardown.
 		serviceStopped := true
-		if _, err := r.runtime.ExecCommand(ctx, name, []string{"bash", "-c", "cd " + runnerInstallDir + " && ./svc.sh stop"}); err != nil {
+		if _, err := r.runtime.ExecCommand(ctx, name, []string{"bash", "-c", "cd " + runnerInstallDir + " 2>/dev/null && [ -f ./svc.sh ]"}); err != nil {
+			r.log.Info("runner service not installed; skipping service teardown", "event_type", "scale_down", "action", "svc_skip", "container", name, "runner", name)
+		} else if _, err := r.runtime.ExecCommand(ctx, name, []string{"bash", "-c", "cd " + runnerInstallDir + " && ./svc.sh stop"}); err != nil {
 			serviceStopped = false
 			errs = append(errs, fmt.Errorf("stop runner service: %w", err))
 		}
