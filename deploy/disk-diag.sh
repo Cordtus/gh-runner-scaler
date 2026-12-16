@@ -1,54 +1,60 @@
 #!/usr/bin/env bash
 # disk-diag.sh - diagnose why pool9 template clones take ~10 minutes.
 # Run ON the nodev2 LXD host: sudo ./deploy/disk-diag.sh [pool]
-# Read-only except the final timed write probe (one 1 GiB temp file, deleted).
-set -euo pipefail
+# Read-only except the final timed write probe (one 1 GiB temp file, deleted)
+# and one timed ZFS clone (created, destroyed). Every section is non-fatal.
+set -uo pipefail
 POOL="${1:-pool9}"
 
 echo "===== 1. pool health (look for CKSUM/READ/WRITE errors, DEGRADED/UNAVAIL) ====="
-zpool status -v "$POOL" || exit 1
+zpool status -v "$POOL" 2>&1 | head -30
 
 echo
-echo "===== 2. capacity + fragmentation (fragmentation > 60% on raidz hurts) ====="
-zpool list -o name,size,alloc,free,fragmentation,capacity,health "$POOL"
+echo "===== 2. capacity, fragmentation, mountpoint, dataset flags ====="
+zpool list -o name,size,alloc,free,fragmentation,capacity,health "$POOL" 2>&1
+zfs get -H -o property,value mountpoint,compression,encryption,used "$POOL" 2>/dev/null
+echo "-- LXD storage backends --"
+lxc storage list 2>/dev/null || echo "  (lxc storage list failed)"
+echo "-- zfs.clone_copy / driver (false clone_copy means every copy is a byte-copy) --"
+lxc info 2>/dev/null | grep -iE "zfs|clone_copy|driver" | head -6
 
 echo
-echo "===== 3. per-vdev latency (zpool iostat; look at 1m/5m wait + disk await) ====="
-zpool iostat -v -y 5 3 "$POOL" || true
-
-echo
-echo "===== 4. member devices + SMART health ====="
-for disk in $(zpool list -H -v "$POOL" | awk -v p="$POOL" '$1 == p {next} /^mirror|^raidz|^logs|^cache|^spares/ {next} $1 ~ /^(sd[a-z]+|nvme[0-9]+[a-z]*[0-9]*|dm-[0-9]+|-)$/ && $1 != "-" {print $1}' | sort -u); do
+echo "===== 3. member devices + SMART health ====="
+zpool list -H -v "$POOL" 2>/dev/null | awk -v p="$POOL" '
+  $1 == p {next}
+  /^mirror|^raidz|^logs|^cache|^spares/ {next}
+  $1 ~ /^(sd[a-z]+|nvme[0-9]+[a-z]*[0-9]*|-)$/ {print $1}' | sort -u |
+while read -r disk; do
   dev="/dev/$disk"
   [[ -b "$dev" ]] || dev=$(lsblk -no pkname "/dev/$disk" 2>/dev/null | head -1 | sed 's|^|/dev/|')
   [[ -b "${dev:-}" ]] || continue
   echo "--- SMART $dev"
-  smartctl -H -A -l error "$dev" 2>/dev/null | grep -E "SMART overall|Reallocated_Sector|Current_Pending|Offline_Uncorrectable|UDMA_CRC|Media_Wearout|Percentage Used|Temperature_Celsius" || echo "  (smartctl found nothing notable or is unavailable)"
+  smartctl -H -A -l error "$dev" 2>/dev/null | grep -E "SMART overall|Reallocated_Sector|Current_Pending|Offline_Uncorrectable|UDMA_CRC|Media_Wearout|Percentage Used|Temperature_Celsius" || echo "  (nothing notable or smartctl unavailable)"
 done
 
 echo
-echo "===== 5. timed sync write probe (1 GiB, deleted after) ====="
-probe="/${POOL}/disk-diag-probe.bin"
-dd if=/dev/zero of="$probe" bs=1M count=1024 conv=fsync oflag=direct 2>&1 | tail -1
-rm -f "$probe"
-sync
-echo "(compare: a healthy SATA SSD raidz writes this in well under 5s)"
-
-echo
-echo "===== 6. timed template clone probe (the actual scaler operation) ====="
-snap=$(zfs list -H -t snapshot -o name -d 1 "${POOL}/lxd/containers/gh-runner-template" 2>/dev/null | head -1 || true)
-if [[ -z "$snap" ]]; then
-  echo "  no snapshot of gh-runner-template yet; taking one (read-only, kept)"
-  zfs snapshot "${POOL}/lxd/containers/gh-runner-template@diag"
-  snap="${POOL}/lxd/containers/gh-runner-template@diag"
+echo "===== 4. timed sync write probe (1 GiB, deleted after) ====="
+mp=$(zfs get -H -o value mountpoint "$POOL" 2>/dev/null)
+if [[ -d "$mp" ]]; then
+  probe="$mp/disk-diag-probe.bin"
+  dd if=/dev/zero of="$probe" bs=1M count=1024 conv=fsync 2>&1 | tail -1
+  rm -f "$probe"; sync
+  echo "(healthy NVMe: this is seconds; compare against the clone time below)"
+else
+  echo "  skipped: pool mountpoint '$mp' not found"
 fi
-time zfs clone "$snap" "${POOL}/lxd/containers/disk-diag-clone"
-time zfs destroy "${POOL}/lxd/containers/disk-diag-clone"
-echo "(healthy pool: both under 1s; the scaler's 15m clone bound assumes the same)"
 
 echo
-echo "===== 7. kernel-level device latency (await > 20ms means the disk is the bottleneck) ====="
-iostat -x 5 2 2>/dev/null | grep -E "^(Device|sd[a-z]+|nvme)" | tail -12 || echo "  (sysstat not installed: apt install sysstat)"
+echo "===== 5. THE decisive probe: a real LXD template copy (stopped, deleted after) ====="
+if lxc list --format csv -c n | grep -q "^scaler-probe,$"; then
+  lxc delete --force scaler-probe
+fi
+time lxc copy gh-runner-template scaler-probe --instance-only
+lxc start scaler-probe && lxc stop scaler-probe -N 30 || true
+time lxc delete --force scaler-probe
+echo "(healthy ZFS: the copy is 1-2s. If this takes minutes, LXD is byte-copying;"
+echo " check compression/encryption/clone_copy in section 2, not the disk.)"
+
 echo
-echo "Verdict keys: READ/CKSUM errors in (1) => failing disk; high fragmentation in (2) => tune/rebuild;"
-echo "await >> 20ms in (4)/(7) or slow probes in (5)/(6) => the pool itself is the bottleneck."
+echo "===== 6. kernel device latency (await >> 5ms on NVMe = hot queue, not disk fault) ====="
+iostat -x 5 2 2>/dev/null | grep -E "^(Device|sd[a-z]+|nvme)" | tail -10 || echo "  (sysstat not installed: apt install sysstat)"
