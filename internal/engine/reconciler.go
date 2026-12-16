@@ -54,9 +54,20 @@ type ReconcilerConfig struct {
 	// ProtectedContainers names the scaler must never count as overflow or
 	// tear down: hand-maintained management containers and the template.
 	ProtectedContainers []string
-	ReadyCheck          []string      // command to poll inside container (e.g. ["test", "-f", "/home/runner/config.sh"])
-	ReadyTimeout        time.Duration // max wait for container boot
-	Observability       *runnerobs.Bootstrapper
+	// ForeignRunners, when set, returns the runner names registered with
+	// every OTHER runner class sharing this class's container prefix. The
+	// orphan check consults it before any teardown: with a shared generic
+	// prefix, a container registered by a sibling class is that class's
+	// property, not an orphan. Nil means single-class pool (no check).
+	ForeignRunners func(ctx context.Context) (map[string]bool, error)
+	// Ephemeral registers overflow runners with --ephemeral (one job per
+	// runner, self-deregistration after). False keeps runners registered
+	// and idle between jobs so a warm runner serves the next queued job
+	// without provisioning. The idle teardown deregisters either way.
+	Ephemeral     bool
+	ReadyCheck    []string      // command to poll inside container (e.g. ["test", "-f", "/home/runner/config.sh"])
+	ReadyTimeout  time.Duration // max wait for container boot
+	Observability *runnerobs.Bootstrapper
 }
 
 // Reconciler implements the scale-up/scale-down decision loop.
@@ -156,6 +167,7 @@ func (r *Reconciler) ReconcileDemand(ctx context.Context, demand domain.Capacity
 	removed := make(map[string]bool)
 	var materializing []string
 	pendingCapacity := 0
+	adopted := 0
 	handleScaleDown := func(name string) {
 		result := r.scaleDown(ctx, name, runners, pass)
 		if result.deleted {
@@ -210,22 +222,65 @@ func (r *Reconciler) ReconcileDemand(ctx context.Context, demand domain.Capacity
 			r.state.SetLastActive(ctx, c.Name, now)
 
 		case !runnerFound:
+			// The baseline is never an orphan: the baseline-repair path in
+			// the scale-up step owns its registration (and must register it
+			// non-ephemeral even when the class runs ephemeral). The orphan
+			// branch would otherwise adopt it under the class's ephemeral
+			// mode and make the permanent runner deregister after one job.
+			if r.cfg.Baseline && c.Name == r.cfg.BaselineName {
+				continue
+			}
 			// Container is running but has no registered runner in this
-			// class's target. Two legitimate states reach this branch:
+			// class's target. Three legitimate states reach this branch:
 			// the normal ephemeral post-job window (the runner deregisters
-			// itself before the container stops) and — with a shared generic
-			// prefix — a container owned by another class's GitHub target.
-			// Both are resolved by the runner's OWN class or by the job
-			// lifecycle well before idle_timeout, so the orphan fallback
-			// waits the full idle timeout before cleaning up. Earlier
-			// teardown could delete a container whose job was just starting
-			// on a foreign target.
+			// itself before the container stops), a container owned by
+			// another class sharing the generic prefix, and a genuinely
+			// dead registration. The orphan fallback waits the full idle
+			// timeout before cleaning up; earlier teardown could delete a
+			// container whose job was just starting on a foreign target.
 			lastActive, err := r.state.GetLastActive(ctx, c.Name)
 			if err != nil {
 				r.state.SetLastActive(ctx, c.Name, now)
 				lastActive = now
 			}
 			if now.Sub(lastActive) < r.cfg.IdleTimeout {
+				continue
+			}
+			// Central-pool rule 1: a container registered with a sibling
+			// class is that class's property. Never orphan-teardown it.
+			if foreign, err := r.foreignRunners(ctx); err != nil {
+				r.log.Warn("foreign runner lookup failed; skipping orphan teardown this pass",
+					"container", c.Name, "error", err)
+				continue
+			} else if foreign[c.Name] {
+				r.log.Info("container owned by a sibling class",
+					"event_type", "scale_down", "action", "skipped",
+					"container", c.Name, "runner", c.Name,
+					"detail", "registered with another runner class",
+				)
+				continue
+			}
+			// Central-pool rule 2: never destroy capacity while this class
+			// still needs runners. An idle orphan with queued demand is
+			// adopted in place (re-registered) — a ~20 s registration
+			// instead of a teardown plus a fresh clone.
+			if needNow := demand.QueuedJobs - availableOnline - pendingCapacity - baselinePending; needNow > 0 {
+				r.log.Info("adopting orphaned container (queued demand)",
+					"event_type", "scale_up", "action", "adopting",
+					"container", c.Name, "runner", c.Name,
+					"queued_jobs", demand.QueuedJobs, "need", needNow,
+				)
+				if err := r.state.MarkMaterializing(ctx, c.Name, now); err != nil {
+					r.log.Warn("failed to mark orphan for adoption", "container", c.Name, "error", err)
+				}
+				if r.adoptMaterializing(ctx, c.Name) {
+					adopted++
+					continue
+				}
+				// Adoption failed (e.g. a broken container): fall through
+				// to the teardown below on the next pass — do not spin.
+				r.log.Info("orphan adoption failed; deferring teardown to the next pass",
+					"container", c.Name)
 				continue
 			}
 			r.log.Info("orphaned container (no registered runner)", "event_type", "scale_down", "action", "eligible", "container", c.Name, "runner", c.Name, "detail", "orphaned container")
@@ -255,8 +310,9 @@ func (r *Reconciler) ReconcileDemand(ctx context.Context, demand domain.Capacity
 	// 5. Scale up only when persisted queued demand exceeds idle and
 	// provisioning capacity. Name picking uses the full occupancy view
 	// (protected names are real containers) while the cap counts managed
-	// overflow only.
-	needed := demand.QueuedJobs - availableOnline - pendingCapacity - baselinePending
+	// overflow only. Orphans adopted in place during the scale-down pass
+	// count as provisioned capacity.
+	needed := demand.QueuedJobs - availableOnline - pendingCapacity - baselinePending - adopted
 
 	// Materializing clones: adopt them when overflow demand persists --
 	// start and register the finished copy instead of cloning a fresh
@@ -318,6 +374,16 @@ func (r *Reconciler) ReconcileDemand(ctx context.Context, demand domain.Capacity
 	return nil
 }
 
+// foreignRunners returns the runner names registered with every OTHER
+// runner class sharing this class's container prefix. Nil config hook =
+// single-class pool: no foreign names.
+func (r *Reconciler) foreignRunners(ctx context.Context) (map[string]bool, error) {
+	if r.cfg.ForeignRunners == nil {
+		return nil, nil
+	}
+	return r.cfg.ForeignRunners(ctx)
+}
+
 // scaleUp provisions a new ephemeral runner container.
 // Preserves the full bash scaler sequence: clone -> cache attach -> start ->
 // wait ready -> symlinks -> config.sh --ephemeral -> svc.sh install+start -> track state.
@@ -364,7 +430,13 @@ func (r *Reconciler) adoptMaterializing(ctx context.Context, name string) bool {
 	return true
 }
 
-func (r *Reconciler) configureClonedRunner(ctx context.Context, name, token string, ephemeral bool) error {
+func (r *Reconciler) configureClonedRunner(ctx context.Context, name, token string, _ bool) error {
+	// The class-level mode governs every registration. The baseline repair
+	// path overrides explicitly (it is always non-ephemeral).
+	return r.configureRunner(ctx, name, token, r.cfg.Ephemeral)
+}
+
+func (r *Reconciler) configureRunner(ctx context.Context, name, token string, ephemeral bool) error {
 	r.log.Info("scaling up", "event_type", "scale_up", "action", "started", "container", name, "runner", name)
 
 	// The permanent baseline is repaired in place and must survive any
@@ -450,7 +522,11 @@ func (r *Reconciler) configureClonedRunner(ctx context.Context, name, token stri
 		}
 	}
 
-	// Install and start the runner service.
+	// Install and start the runner service. An adopted container still
+	// carries its previous service unit; uninstall it first (harmless on
+	// fresh clones, where the unit does not exist).
+	uninstallCmd := []string{"bash", "-c", "cd " + runnerInstallDir + " && ./svc.sh uninstall || true"}
+	r.runtime.ExecCommand(ctx, name, uninstallCmd)
 	svcCmd := []string{"bash", "-c", "cd " + runnerInstallDir + " && ./svc.sh install runner && ./svc.sh start"}
 	if _, err := r.runtime.ExecCommand(ctx, name, svcCmd); err != nil {
 		return r.scaleUpFailure(name, "runner service start failed", err, cleanup(true))
@@ -520,7 +596,7 @@ func (r *Reconciler) ensureBaseline(ctx context.Context, runners []domain.Runner
 		if err := r.runtime.CloneFromTemplate(ctx, r.cfg.BaselineName); err != nil {
 			return 0, fmt.Errorf("cloning baseline template: %w", err)
 		}
-		if err := r.configureClonedRunner(ctx, r.cfg.BaselineName, token, false); err != nil {
+		if err := r.configureRunner(ctx, r.cfg.BaselineName, token, false); err != nil {
 			return 0, err
 		}
 		r.log.Info("baseline ready", "event_type", "baseline", "action", "completed", "container", r.cfg.BaselineName)
@@ -555,7 +631,7 @@ func (r *Reconciler) ensureBaseline(ctx context.Context, runners []domain.Runner
 		return 0, fmt.Errorf("getting baseline registration token: %w", err)
 	}
 	defer r.resumeRunnerInventoryCache()
-	if err := r.configureClonedRunner(ctx, r.cfg.BaselineName, token, false); err != nil {
+	if err := r.configureRunner(ctx, r.cfg.BaselineName, token, false); err != nil {
 		return 0, err
 	}
 	r.log.Info("baseline re-registered in place", "event_type", "baseline", "action", "completed", "container", r.cfg.BaselineName)

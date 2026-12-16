@@ -464,6 +464,7 @@ cp config.example.toml config.toml
 | `poll_interval` | `30s` | How often the reconciler checks state |
 | `labels` | `self-hosted,linux,x64` | Runner labels (comma-separated) |
 | `runner_work_dir` | `_work` | Working directory passed to `config.sh` |
+| `ephemeral` | `true` | Register overflow runners with `--ephemeral` (one job per runner, then self-deregistration). Set `false` per scaler block or per `[[runner_classes]]` entry for persistent runners: they stay registered and idle between jobs, so a warm runner serves the next queued job in seconds instead of waiting for a fresh provision — the deploy-chain queue gaps disappear. The idle teardown (svc.sh uninstall + config.sh remove) keeps both modes clean |
 | `protected_containers` | | Container names the scaler never counts as overflow and never deletes (hand-maintained management containers; the template and the baseline are protected automatically) |
 
 #### Container

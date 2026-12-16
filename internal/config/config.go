@@ -43,6 +43,19 @@ type ScalerConfig struct {
 	// overflow or tear down (hand-maintained management containers; the
 	// template and the baseline are protected automatically).
 	ProtectedContainers []string `toml:"protected_containers"`
+	// Ephemeral registers overflow runners with --ephemeral (one job per
+	// runner, then self-deregistration). Persistent runners (false) stay
+	// registered between jobs so a warm runner serves the next queued job
+	// without provisioning. Defaults to true.
+	Ephemeral *bool `toml:"ephemeral"`
+}
+
+// EphemeralEnabled returns the resolved ephemeral flag (default true).
+func (s ScalerConfig) EphemeralEnabled() bool {
+	if s.Ephemeral == nil {
+		return true
+	}
+	return *s.Ephemeral
 }
 
 // RunnerClassConfig describes one logical runner class managed by the router.
@@ -63,6 +76,8 @@ type RunnerClassConfig struct {
 	CacheProfile   string   `toml:"cache_profile"`
 	Baseline       bool     `toml:"baseline"`
 	BaselineName   string   `toml:"baseline_name"`
+	// Ephemeral overrides the top-level setting; nil inherits.
+	Ephemeral *bool `toml:"ephemeral"`
 }
 
 // RunnerClass is a fully resolved runner class used by the composition root.
@@ -80,6 +95,13 @@ type RunnerClass struct {
 	Cache          CacheConfig
 	Baseline       bool
 	BaselineName   string
+	// Ephemeral registers overflow runners with --ephemeral: one job, then
+	// the runner deregisters itself. False keeps the runner registered and
+	// idle between jobs, so a warm runner serves the next queued job in
+	// seconds — no provisioning wait in a sequential deploy chain. The
+	// idle teardown (svc.sh uninstall + config.sh remove) keeps both modes
+	// clean. Default true.
+	Ephemeral bool
 }
 
 // ContainerConfig selects and configures the container runtime provider.
@@ -579,6 +601,7 @@ func (cfg *Config) RunnerClassConfigs() ([]RunnerClass, error) {
 			Template:       cfg.Container.Template,
 			Cache:          cfg.Cache,
 			Baseline:       false,
+			Ephemeral:      cfg.Scaler.EphemeralEnabled(),
 		}}, nil
 	}
 
@@ -605,9 +628,13 @@ func (cfg *Config) RunnerClassConfigs() ([]RunnerClass, error) {
 			Cache:          cfg.Cache,
 			Baseline:       raw.Baseline,
 			BaselineName:   strings.TrimSpace(raw.BaselineName),
+			Ephemeral:      cfg.Scaler.EphemeralEnabled(),
 		}
 		if raw.MaxAutoRunners != nil {
 			class.MaxAutoRunners = *raw.MaxAutoRunners
+		}
+		if raw.Ephemeral != nil {
+			class.Ephemeral = *raw.Ephemeral
 		}
 		if raw.IdleTimeout.Duration > 0 {
 			class.IdleTimeout = raw.IdleTimeout.Duration

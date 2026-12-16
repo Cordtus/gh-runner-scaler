@@ -186,6 +186,11 @@ type LifecycleMetrics struct {
 	ReusedLifecyclePct        float64 `json:"reused_lifecycle_pct"`
 	ScaleDownToScaleUpSamples int     `json:"scale_down_to_scale_up_samples"`
 	AvgScaleDownToScaleUpS    float64 `json:"avg_scale_down_to_scale_up_s"`
+	// AdoptionSamples counts in-place registrations (orphan adoption and
+	// materializing adoption): scale-up starts that reused an existing
+	// container instead of a fresh template clone.
+	AdoptionSamples int     `json:"adoption_samples"`
+	AdoptionPct     float64 `json:"adoption_pct"`
 }
 
 // HostMetrics captures container and storage pool state.

@@ -192,6 +192,30 @@ func wireRunnerGroups(cfg *config.Config, log *slog.Logger) ([]daemon.RunnerGrou
 		if cfg.RunnerObservability.Enabled {
 			observability = &runnerobs.Bootstrapper{Executor: runtime, Config: runnerobs.Config{PushURL: cfg.RunnerObservability.PushURL, MaxRetries: cfg.RunnerObservability.MaxRetries}, HealthURL: cfg.RunnerObservability.HealthURL, GroupID: class.ID, Target: class.TargetName()}
 		}
+		// Central-pool ownership: the reconciler must never orphan-teardown
+		// a container registered with a sibling class sharing the same
+		// generic prefix. The hook queries every sibling CI provider's
+		// runner list; a name known to any of them belongs to that class.
+		// The closure captures `groups` by pointer-free copy of the slice
+		// variable: groups are appended after each reconciler is built, so
+		// the closure reads the finished slice at call time (declared
+		// before the loop, assigned by the outer function).
+		foreignRunners := func(ctx context.Context) (map[string]bool, error) {
+			foreign := make(map[string]bool)
+			for _, sibling := range groups {
+				if sibling.ID == class.ID || sibling.Prefix != class.Prefix {
+					continue
+				}
+				siblingRunners, err := sibling.CI.ListRunners(ctx)
+				if err != nil {
+					return nil, fmt.Errorf("sibling class %s: %w", sibling.ID, err)
+				}
+				for _, runner := range siblingRunners {
+					foreign[runner.Name] = true
+				}
+			}
+			return foreign, nil
+		}
 		reconciler := engine.NewReconciler(
 			engine.ReconcilerConfig{
 				Prefix:         class.Prefix,
@@ -208,6 +232,8 @@ func wireRunnerGroups(cfg *config.Config, log *slog.Logger) ([]daemon.RunnerGrou
 				// never torn down, even when another class sharing the same
 				// generic prefix reconciles the pool.
 				ProtectedContainers: protectedContainersFor(cfg, class, baselineNames),
+				ForeignRunners:      foreignRunners,
+				Ephemeral:           class.Ephemeral,
 				Observability:       observability,
 			},
 			runtime, cache, ci, state, log.With("runner_group", class.ID),

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -296,6 +297,14 @@ func (m *mockState) ListAll(_ context.Context) (map[string]domain.ContainerState
 // --- Tests ---
 
 func newTestReconciler(runtime *mockRuntime, ci *mockCI, state *mockState, cache *mockCache) *Reconciler {
+	return newTestReconcilerWithForeign(runtime, ci, state, cache, nil)
+}
+
+func newTestReconcilerWithForeign(runtime *mockRuntime, ci *mockCI, state *mockState, cache *mockCache, foreign func(context.Context) (map[string]bool, error)) *Reconciler {
+	return newTestReconcilerFull(runtime, ci, state, cache, foreign, true)
+}
+
+func newTestReconcilerFull(runtime *mockRuntime, ci *mockCI, state *mockState, cache *mockCache, foreign func(context.Context) (map[string]bool, error), ephemeral bool) *Reconciler {
 	return NewReconciler(
 		ReconcilerConfig{
 			Prefix:         "auto",
@@ -311,9 +320,15 @@ func newTestReconciler(runtime *mockRuntime, ci *mockCI, state *mockState, cache
 				TempMaxAge: 6 * time.Hour,
 				Paths:      []string{"/cache/buildx"},
 			},
+			Ephemeral:      ephemeral,
+			ForeignRunners: foreign,
 		},
 		runtime, cache, ci, state, nil,
 	)
+}
+
+func newTestReconcilerWithPersistent(runtime *mockRuntime, ci *mockCI, state *mockState, cache *mockCache) *Reconciler {
+	return newTestReconcilerFull(runtime, ci, state, cache, nil, false)
 }
 
 func TestReconcileDemand_DoesNotCreateOverflowWithoutQueuedWork(t *testing.T) {
@@ -1666,5 +1681,225 @@ func TestIsCreateOpBusy(t *testing.T) {
 		if isCreateOpBusy(other) {
 			t.Fatalf("expected %v to not be a busy-create error", other)
 		}
+	}
+}
+
+func TestOrphan_KeptWhenDemandExceedsCapacity(t *testing.T) {
+	runtime := newMockRuntime()
+	runtime.containers["auto-1"] = domain.StatusRunning
+
+	// One idle registered runner; the orphan (auto-1) is unregistered.
+	ci := &mockCI{
+		runners:     []domain.Runner{{ID: 1, Name: "permanent", Busy: false, Status: "online", Labels: []string{"self-hosted"}}},
+		removeToken: "remove-token",
+		regToken:    "test-token",
+		prefix:      "auto",
+	}
+	state := newMockState()
+	state.states["auto-1"] = time.Now().Add(-10 * time.Minute)
+
+	r := newTestReconciler(runtime, ci, state, nil)
+	// Two queued jobs against one available runner: the orphan is the
+	// cheapest capacity — adopt it in place, never tear it down.
+	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{QueuedJobs: 2}); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	if _, ok := runtime.containers["auto-1"]; !ok {
+		t.Fatal("orphan must be adopted, not torn down, while demand exceeds capacity")
+	}
+	// The adopt path re-registered the runner inside the container
+	// (config.sh --ephemeral, then svc.sh install+start) instead of
+	// deleting it.
+	hasConfig, hasService := false, false
+	for _, cmd := range runtime.execCalls {
+		joined := strings.Join(cmd, " ")
+		if strings.Contains(joined, "config.sh") {
+			hasConfig = true
+		}
+		if strings.Contains(joined, "svc.sh install") {
+			hasService = true
+		}
+	}
+	if !hasConfig || !hasService {
+		t.Fatalf("expected the orphan to be re-registered in place; exec calls = %v", runtime.execCalls)
+	}
+	// An adopted container still carries its previous service unit; the
+	// uninstall must precede the install or svc.sh install fails "exists".
+	uninstalled := false
+	for _, cmd := range runtime.execCalls {
+		if strings.Contains(strings.Join(cmd, " "), "svc.sh uninstall") {
+			uninstalled = true
+			break
+		}
+	}
+	if !uninstalled {
+		t.Fatalf("expected a service uninstall before the install; exec calls = %v", runtime.execCalls)
+	}
+}
+
+func TestOrphan_ForeignOwnedIsNeverTornDown(t *testing.T) {
+	runtime := newMockRuntime()
+	runtime.containers["auto-1"] = domain.StatusRunning
+
+	// No queued demand and no local runner for the name: the orphan
+	// fallback WOULD fire — except a sibling class owns the container.
+	ci := &mockCI{
+		runners:     []domain.Runner{{ID: 1, Name: "permanent", Busy: false, Status: "online", Labels: []string{"self-hosted"}}},
+		removeToken: "remove-token",
+		prefix:      "auto",
+	}
+	state := newMockState()
+	state.states["auto-1"] = time.Now().Add(-30 * time.Minute)
+
+	foreign := func(context.Context) (map[string]bool, error) {
+		return map[string]bool{"auto-1": true}, nil
+	}
+	r := newTestReconcilerWithForeign(runtime, ci, state, nil, foreign)
+
+	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{QueuedJobs: 1}); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	if _, ok := runtime.containers["auto-1"]; !ok {
+		t.Fatal("a sibling class's container must never be orphan-torn down")
+	}
+}
+
+func TestOrphan_TeardownStillFiresWithoutDemandOrOwnership(t *testing.T) {
+	runtime := newMockRuntime()
+	runtime.containers["auto-1"] = domain.StatusRunning
+
+	ci := &mockCI{
+		runners:     []domain.Runner{{ID: 1, Name: "permanent", Busy: false, Status: "online", Labels: []string{"self-hosted"}}},
+		removeToken: "remove-token",
+		prefix:      "auto",
+	}
+	state := newMockState()
+	state.states["auto-1"] = time.Now().Add(-30 * time.Minute)
+
+	// The foreign hook knows nothing about the name, and no demand exists:
+	// the plain orphan teardown must still work (no behavior regression).
+	foreign := func(context.Context) (map[string]bool, error) {
+		return map[string]bool{}, nil
+	}
+	r := newTestReconcilerWithForeign(runtime, ci, state, nil, foreign)
+
+	if err := r.Reconcile(context.Background()); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	if _, ok := runtime.containers["auto-1"]; ok {
+		t.Error("a true orphan with no demand and no foreign owner must be cleaned up")
+	}
+}
+
+func TestScaleUp_PersistentModeOmitsEphemeralFlag(t *testing.T) {
+	runtime := newMockRuntime()
+	ci := &mockCI{
+		runners:  []domain.Runner{{ID: 1, Name: "permanent", Busy: true, Status: "online"}},
+		regToken: "test-token",
+		prefix:   "auto",
+	}
+	state := newMockState()
+	r := newTestReconcilerWithPersistent(runtime, ci, state, nil)
+
+	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{QueuedJobs: 1}); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	var configCmd string
+	for _, cmd := range runtime.execCalls {
+		joined := strings.Join(cmd, " ")
+		if strings.Contains(joined, "config.sh --url") {
+			configCmd = joined
+		}
+	}
+	if configCmd == "" {
+		t.Fatalf("expected a registration command; exec calls = %v", runtime.execCalls)
+	}
+	if strings.Contains(configCmd, "--ephemeral") {
+		t.Errorf("persistent runner must not register with --ephemeral: %s", configCmd)
+	}
+}
+
+func TestScaleUp_EphemeralModeKeepsFlag(t *testing.T) {
+	runtime := newMockRuntime()
+	ci := &mockCI{
+		runners:  []domain.Runner{{ID: 1, Name: "permanent", Busy: true, Status: "online"}},
+		regToken: "test-token",
+		prefix:   "auto",
+	}
+	state := newMockState()
+	r := newTestReconciler(runtime, ci, state, nil)
+
+	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{QueuedJobs: 1}); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	found := false
+	for _, cmd := range runtime.execCalls {
+		if strings.Contains(strings.Join(cmd, " "), "config.sh --url") && strings.Contains(strings.Join(cmd, " "), "--ephemeral") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("ephemeral runner must register with --ephemeral; exec calls = %v", runtime.execCalls)
+	}
+}
+
+func TestOrphan_BaselineNeverAdoptedOrTornDown(t *testing.T) {
+	runtime := newMockRuntime()
+	runtime.containers["auto-1"] = domain.StatusRunning
+
+	// The baseline container has no registered runner and the class has
+	// queued demand: the orphan branch must skip it entirely — the
+	// baseline-repair path owns its registration.
+	ci := &mockCI{
+		runners:  []domain.Runner{{ID: 1, Name: "other", Busy: true, Status: "online", Labels: []string{"self-hosted"}}},
+		regToken: "test-token",
+		prefix:   "auto",
+	}
+	state := newMockState()
+	state.states["auto-1"] = time.Now().Add(-30 * time.Minute)
+
+	r := newTestReconcilerFull(runtime, ci, state, nil, nil, false)
+	r.cfg.Baseline = true
+	r.cfg.BaselineName = "auto-1"
+
+	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{QueuedJobs: 2}); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	if _, ok := runtime.containers["auto-1"]; !ok {
+		t.Fatal("the baseline container must never be deleted by the orphan branch")
+	}
+	// The baseline-repair path (not the orphan branch) may service the
+	// baseline — its registration must be NON-ephemeral even when the
+	// class runs persistent, and it must register exactly once.
+	repairs := 0
+	for _, cmd := range runtime.execCalls {
+		joined := strings.Join(cmd, " ")
+		if strings.Contains(joined, "config.sh --url") && strings.Contains(joined, "name 'auto-1'") {
+			repairs++
+			if strings.Contains(joined, "--ephemeral") {
+				t.Fatalf("the baseline must never register ephemeral: %s", joined)
+			}
+		}
+	}
+	if repairs != 1 {
+		t.Fatalf("expected exactly one baseline repair registration, got %d; exec calls = %v", repairs, runtime.execCalls)
 	}
 }
