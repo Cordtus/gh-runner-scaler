@@ -315,9 +315,9 @@ func (r *Runtime) ensureCloneNIC(ctx context.Context, name string) error {
 
 	// Pin a static address derived from the name's sequence number
 	// (gh-runner-3 on 192.168.99.0/24 -> 192.168.99.3). Index 1 is the
-	// bridge gateway on a managed LXD bridge: the -1 container keeps its
-	// dynamic DHCP lease, and nextName reserves protected names (the
-	// baseline) so overflow clones only ever get indexes >= 2.
+	// bridge gateway on a managed LXD bridge, so a clone named gh-runner-1
+	// keeps its dynamic DHCP lease; every other overflow clone gets its
+	// static address from the sequence number.
 	staticIPv4, err := resolveStaticIPv4(r.ipv4, name)
 	if err != nil {
 		return fmt.Errorf("deriving static address for %s on %s: %w", name, r.ipv4, err)

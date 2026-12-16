@@ -135,11 +135,17 @@ observability_enabled="$(
   ' "${CONFIG_PATH}"
 )"
 if [[ "${observability_enabled}" == "true" ]]; then
-  echo "Preparing the stopped runner template for bounded log delivery"
-  if ! "${REPO_ROOT}/deploy/prepare-runner-template-observability.sh" gh-runner-template; then
-    [[ "${service_was_active}" == "false" ]] || run_as_root systemctl start "${SERVICE_NAME}"
-    exit 1
-  fi
+  echo "Preparing the stopped runner templates for bounded log delivery"
+  for template in gh-runner-template gh-runner-template-chartlamp gh-runner-template-rust; do
+    if lxc list --format csv -c n | grep -q "^${template},$"; then
+      if ! "${REPO_ROOT}/deploy/prepare-runner-template-observability.sh" "${template}"; then
+        [[ "${service_was_active}" == "false" ]] || run_as_root systemctl start "${SERVICE_NAME}"
+        exit 1
+      fi
+    else
+      echo "skipping ${template}: not present on this host"
+    fi
+  done
 fi
 
 if run_as_root systemctl is-enabled --quiet "${SERVICE_NAME}" 2>/dev/null; then

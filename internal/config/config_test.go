@@ -606,12 +606,19 @@ provider = "github"
 org = "CAC-Group"
 
 [[runner_classes]]
+id = "cac"
+org = "CAC-Group"
+labels = "self-hosted,linux,x64,nodev2,docker,runner-class-cac"
+match_labels = ["self-hosted", "linux", "x64"]
+baseline = true
+baseline_name = "gh-runner-primary"
+
+[[runner_classes]]
 id = "chartlamp"
 org = "ChartLamp"
 labels = "self-hosted,linux,x64,nodev2,docker,runner-class-chartlamp-deploy"
 match_labels = ["self-hosted", "linux", "x64"]
-baseline = true
-baseline_name = "gh-runner-1"
+template = "gh-runner-template-chartlamp"
 
 [[runner_classes]]
 id = "gh-runner-scaler"
@@ -638,6 +645,13 @@ match_labels = ["self-hosted", "linux", "x64"]
 	for _, class := range classes {
 		byID[class.ID] = class
 	}
+	cac, ok := byID["cac"]
+	if !ok {
+		t.Fatalf("missing cac class; got IDs %v", sortedClassIDs(byID))
+	}
+	if !cac.Baseline || cac.BaselineName != "gh-runner-primary" {
+		t.Fatalf("expected the cac class to own the gh-runner-primary baseline, got %+v", cac)
+	}
 	chartlamp, ok := byID["chartlamp"]
 	if !ok {
 		t.Fatalf("missing chartlamp class; got IDs %v", sortedClassIDs(byID))
@@ -645,8 +659,8 @@ match_labels = ["self-hosted", "linux", "x64"]
 	if chartlamp.Org != "ChartLamp" || chartlamp.RepoScoped() {
 		t.Fatalf("chartlamp class = org %q repo %q; want the ChartLamp org", chartlamp.Org, chartlamp.Repo)
 	}
-	if !chartlamp.Baseline || chartlamp.BaselineName != "gh-runner-1" {
-		t.Fatalf("expected chartlamp to own the gh-runner-1 baseline, got %+v", chartlamp)
+	if chartlamp.Baseline || chartlamp.Template != "gh-runner-template-chartlamp" {
+		t.Fatalf("chartlamp must be baseline-free on its own template, got %+v", chartlamp)
 	}
 	scaler, ok := byID["gh-runner-scaler"]
 	if !ok || scaler.Repo != "Cordtus/gh-runner-scaler" || !scaler.RepoScoped() {

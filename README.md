@@ -126,11 +126,13 @@ See [Grafana + Loki](#grafana--loki-optional) for datasource details.
 ## Nodev2 Targets
 
 The nodev2 host runs ONE generic runner pool: `gh-runner` (hand-maintained
-management container, never touched by the scaler), `gh-runner-1` (the
-permanent always-running baseline for the ChartLamp target), and a shared
-overflow sequence `gh-runner-2`, `gh-runner-3`, ... capped at 6 with a
-15-minute idle teardown. Every runner shares the management container's
-bridge (`ghactbr0`), one cache volume (`pool9/runner-cache`), and a
+management container, never touched by the scaler), `gh-runner-primary` (the
+single permanent always-running baseline, registered to the CAC-Group org),
+and a shared overflow sequence `gh-runner-1`, `gh-runner-2`, ... capped at 6
+with a 15-minute idle teardown. Classes may point at their own template
+(`gh-runner-template-chartlamp`, `gh-runner-template-rust`); clones still come
+from the shared sequence. Every runner shares the management container's
+bridge (`ghactbr0`), one cache volume per cache profile, and a
 sequence-derived static IPv4 (`gh-runner-2` -> `192.168.99.2`).
 
 The live config is **host-local** at `/etc/gh-runner-scaler/config.toml` and

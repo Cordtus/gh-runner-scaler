@@ -3,8 +3,8 @@
 ## Normal state
 
 - `gh-runner` is the hand-maintained management container (Docker + BuildKit host). The scaler never counts it as overflow and never touches it (`protected_containers`).
-- `gh-runner-1` is the permanent, always-running baseline for the ChartLamp target. It is cloned from the template once and then repaired in place (started and re-registered) whenever its runner goes offline; it is never deleted. Cache garbage on it is pruned on the shared 24-hour prune stamp while it is idle.
-- Overflow is one generic sequence shared by every GitHub target: `gh-runner-2`, `gh-runner-3`, ... Each clone gets a static IPv4 address matching its sequence (`gh-runner-2` -> `192.168.99.2`) on the `gh-runner` management container's bridge, is torn down 15 minutes after its last job, and mounts the same shared cache volume (`pool9/runner-cache`).
+- `gh-runner-primary` is the permanent, always-running baseline, owned by the `cac` class and registered to the CAC-Group org. It is cloned from the template once and then repaired in place (started and re-registered) whenever its runner goes offline; it is never deleted. Cache garbage on it is pruned on the shared 24-hour prune stamp while it is idle. It is the ONLY persistent runner: every other class is served on demand.
+- Overflow is one generic sequence shared by every GitHub target: `gh-runner-1`, `gh-runner-2`, ... Each clone gets a static IPv4 address matching its sequence (`gh-runner-2` -> `192.168.99.2`) on the `gh-runner` management container's bridge, is torn down 15 minutes after its last job, and mounts the shared cache volume named by its class's cache profile.
 - All overflow runners register with the base labels (`self-hosted,linux,x64,nodev2,docker`) plus one legacy per-target label kept only so existing workflows keep routing; new workflows should use the base labels alone.
 - `/var/lib/gh-runner-scaler/state/demand.json` survives daemon restarts and expires abandoned entries after 30 minutes.
 - `/var/lib/gh-runner-scaler/runner-distributions/current-version` records the verified template version.
@@ -84,10 +84,10 @@ cat /var/lib/gh-runner-scaler/runner-distributions/current-version
 journalctl -u gh-runner-scaler.service --since '-15 min'
 ```
 
-With no queued jobs, only `gh-runner-1` should remain (plus the protected
-management containers `gh-runner` and `gh-runner-template`). Dispatch one
-base-labelled job and confirm it lands on `gh-runner-1` immediately; a burst
-spawns `gh-runner-2`, `gh-runner-3`, ... which disappear 15 minutes after
+With no queued jobs, only `gh-runner-primary` should remain (plus the protected
+management containers `gh-runner` and the stopped templates). Dispatch one
+base-labelled job and confirm it lands on `gh-runner-primary` immediately; a
+burst spawns `gh-runner-1`, `gh-runner-2`, ... which disappear 15 minutes after
 their last job.
 
 ## Failure handling and rollback
