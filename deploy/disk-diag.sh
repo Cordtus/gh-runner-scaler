@@ -34,14 +34,18 @@ done
 
 echo
 echo "===== 4. timed sync write probe (1 GiB, deleted after) ====="
-mp=$(zfs get -H -o value mountpoint "$POOL" 2>/dev/null)
-if [[ -d "$mp" ]]; then
+# LXD-managed pools mount at /var/snap/lxd/common/mnt/<pool> (snap) or
+# /var/lib/lxd/storage-pools/<pool> (deb); the ZFS mountpoint property is 'legacy'.
+mp=$(findmnt -n -o TARGET -S "$POOL" 2>/dev/null | head -1)
+[[ -z "$mp" ]] && mp=$(find /var/snap/lxd/common/mnt /var/lib/lxd/storage-pools -maxdepth 1 -type d -name "$POOL" 2>/dev/null | head -1)
+if [[ -n "$mp" && -w "$mp" ]]; then
   probe="$mp/disk-diag-probe.bin"
   dd if=/dev/zero of="$probe" bs=1M count=1024 conv=fsync 2>&1 | tail -1
   rm -f "$probe"; sync
   echo "(healthy NVMe: this is seconds; compare against the clone time below)"
 else
-  echo "  skipped: pool mountpoint '$mp' not found"
+  echo "  skipped: no writable mount found for $pool-label '$POOL' (legacy mountpoint, LXD-managed)"
+  echo "  write speed is secondary anyway: section 5's clone probe is the operation that matters"
 fi
 
 echo
