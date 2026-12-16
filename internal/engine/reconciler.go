@@ -20,10 +20,21 @@ const runnerInstallDir = "/home/runner/actions-runner/current"
 
 // materializingGrace bounds how long a materializing clone is protected
 // from cleanup after its last demand-interest stamp. It must exceed the
-// bounded template-copy wait (5m) plus a pass's provisioning tail: a pass
+// bounded template-copy wait (15m) plus a pass's provisioning tail: a pass
 // blocks inside the clone wait and cannot re-stamp its interest during
 // that window.
-const materializingGrace = 15 * time.Minute
+const materializingGrace = 20 * time.Minute
+
+// errCreateOpBusy marks a clone whose LXD create (template copy) operation is
+// still running. Every other operation against the instance fails until the
+// copy finishes, so the only correct action is to wait and retry a later pass.
+var errCreateOpBusy = errors.New("instance busy running a create operation")
+
+// isCreateOpBusy reports whether err is (or wraps) LXD's rejection of an
+// operation against an instance whose create op is still in flight.
+func isCreateOpBusy(err error) bool {
+	return err != nil && strings.Contains(err.Error(), `busy running a "create" operation`)
+}
 
 // ReconcilerConfig holds the tuning parameters for the reconciler.
 type ReconcilerConfig struct {
@@ -342,6 +353,11 @@ func (r *Reconciler) adoptMaterializing(ctx context.Context, name string) bool {
 		return false
 	}
 	if err := r.configureClonedRunner(ctx, name, token, true); err != nil {
+		if errors.Is(err, errCreateOpBusy) {
+			// Still copying: leave the stamp, retry on a later pass.
+			r.log.Info("materializing clone still copying; deferring", "event_type", "scale_up", "action", "deferred", "container", name, "runner", name)
+			return false
+		}
 		r.log.Error("materializing clone adoption failed", "event_type", "scale_up", "action", "failed", "container", name, "runner", name, "error", err)
 		return false
 	}
@@ -377,6 +393,14 @@ func (r *Reconciler) configureClonedRunner(ctx context.Context, name, token stri
 	status, statusErr := r.runtime.GetContainerStatus(ctx, name)
 	if statusErr != nil || status != domain.StatusRunning {
 		if err := r.runtime.StartContainer(ctx, name); err != nil {
+			if isCreateOpBusy(err) {
+				// The clone's template copy is still running (its bounded wait
+				// expired but LXD's create op did not). Nothing may touch the
+				// instance while that op runs — not start, not delete. Report
+				// it retryable: the materializing stamp and the next pass
+				// handle it; no cleanup, no error spam.
+				return fmt.Errorf("%w: %v", errCreateOpBusy, err)
+			}
 			return r.scaleUpFailure(name, "starting container", err, cleanup(false))
 		}
 	}

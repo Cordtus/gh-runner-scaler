@@ -219,6 +219,13 @@ func (r *Runtime) CloneFromTemplate(ctx context.Context, name string) error {
 	// scale-up fails closed; the next pass retries the clone. RemoteOperation
 	// has no cancellable wait, so Wait leaks a goroutine until the op truly
 	// finishes — bounded by LXD resolving it.
+	//
+	// The bound must exceed the worst real copy time, not just the wedged
+	// case: with pool9 clones taking ~10 minutes (2026-12-14 disk slowness),
+	// a 5m bound converted every slow-but-alive copy into a materializing
+	// clone whose adopt attempts then fought the still-running create op
+	// ("Instance is busy running a \"create\" operation") for another 5-10
+	// minutes. 15m lets the normal path finish in-pass.
 	waitErr := make(chan error, 1)
 	go func() { waitErr <- op.Wait() }()
 	select {
@@ -226,9 +233,9 @@ func (r *Runtime) CloneFromTemplate(ctx context.Context, name string) error {
 		if err != nil {
 			return fmt.Errorf("waiting for copy of %s: %w", name, err)
 		}
-	case <-time.After(5 * time.Minute):
+	case <-time.After(15 * time.Minute):
 		_ = op.CancelTarget()
-		return fmt.Errorf("waiting for copy of %s: timed out after 5m", name)
+		return fmt.Errorf("waiting for copy of %s: timed out after 15m", name)
 	}
 
 	// The copy completed after the bounded wait: apply the NIC fixes the

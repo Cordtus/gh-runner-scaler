@@ -1651,3 +1651,20 @@ func TestReconcileDemand_UnnumberedContainersAreNeverManaged(t *testing.T) {
 		t.Fatal("unnumbered container was managed by the scaler")
 	}
 }
+
+func TestIsCreateOpBusy(t *testing.T) {
+	// Oracle: the LXD error observed 2026-12-16 when an adopt raced a still-running
+	// template copy — the scaler must defer instead of error-cleaning the clone.
+	lxd := errors.New(`starting container: preparing NICs on gh-runner-1 before start: clearing inherited volatile MAC on gh-runner-1: Failed to create instance update operation: Instance is busy running a "create" operation`)
+	if !isCreateOpBusy(lxd) {
+		t.Fatal("expected the live busy-create LXD error to be recognized")
+	}
+	if !isCreateOpBusy(fmt.Errorf("wrapped: %w", lxd)) {
+		t.Fatal("expected wrapped busy-create errors to be recognized")
+	}
+	for _, other := range []error{nil, errors.New("Instance is not running"), errors.New("Failed creating instance delete operation")} {
+		if isCreateOpBusy(other) {
+			t.Fatalf("expected %v to not be a busy-create error", other)
+		}
+	}
+}
