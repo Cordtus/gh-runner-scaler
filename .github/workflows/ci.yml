@@ -33,4 +33,6 @@ jobs:
         run: go test ./...
 
       - name: Build
-        run: go build -o /tmp/gh-runner-scaler ./cmd/scaler
+        run: |
+          go build -ldflags "-X main.version=ci-test" -o /tmp/gh-runner-scaler ./cmd/scaler
+          [[ "$(/tmp/gh-runner-scaler version)" == "gh-runner-scaler ci-test" ]]

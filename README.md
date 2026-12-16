@@ -858,7 +858,7 @@ ssh deployer@runner-host \
    sudo systemctl --no-pager --full status gh-runner-scaler.service --lines=20'
 ```
 
-For production, verify the source commit before building and record the deployed commit or release artifact alongside your normal change log.
+For production, verify the source commit before building. `update-server.sh` stamps the output of `git describe --always --dirty` into the binary; run `gh-runner-scaler version` on the host to confirm the deployed version. A manual `go build` prints `dev`.
 
 ### One-shot reconcile
 

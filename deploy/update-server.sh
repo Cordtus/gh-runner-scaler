@@ -45,10 +45,11 @@ fi
 TMP_BIN="$(mktemp)"
 trap 'rm -f "${TMP_BIN}"' EXIT
 
-echo "Building gh-runner-scaler from ${REPO_ROOT}"
 (
   cd "${REPO_ROOT}"
-  go build -o "${TMP_BIN}" ./cmd/scaler
+  VERSION="$(git describe --always --dirty 2>/dev/null || echo unknown)"
+  echo "Building gh-runner-scaler ${VERSION} from ${REPO_ROOT}"
+  go build -ldflags "-X main.version=${VERSION}" -o "${TMP_BIN}" ./cmd/scaler
 )
 
 echo "Installing binary, maintenance scripts, and systemd units"
