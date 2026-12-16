@@ -4,8 +4,11 @@ set -euo pipefail
 template=${1:-gh-runner-template}
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-if ! /snap/bin/lxc info "$template" | grep -q 'Status: STOPPED'; then
-  echo "refusing to mutate running template $template" >&2
+status="$(/snap/bin/lxc info "$template" 2>&1 | awk '/^Status:/ {print $2}')"
+if [[ "${status}" != "STOPPED" ]]; then
+  echo "refusing to mutate template $template: lxc info reports status '${status:-<no Status line>}'" >&2
+  echo "--- lxc info head (for diagnosis) ---" >&2
+  /snap/bin/lxc info "$template" 2>&1 | head -5 >&2
   exit 1
 fi
 
