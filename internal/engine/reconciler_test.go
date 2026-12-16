@@ -1700,6 +1700,18 @@ func TestOrphan_KeptWhenDemandExceedsCapacity(t *testing.T) {
 	if !hasConfig || !hasService {
 		t.Fatalf("expected the orphan to be re-registered in place; exec calls = %v", runtime.execCalls)
 	}
+	// An adopted container still carries its previous service unit; the
+	// uninstall must precede the install or svc.sh install fails "exists".
+	uninstalled := false
+	for _, cmd := range runtime.execCalls {
+		if strings.Contains(strings.Join(cmd, " "), "svc.sh uninstall") {
+			uninstalled = true
+			break
+		}
+	}
+	if !uninstalled {
+		t.Fatalf("expected a service uninstall before the install; exec calls = %v", runtime.execCalls)
+	}
 }
 
 func TestOrphan_ForeignOwnedIsNeverTornDown(t *testing.T) {

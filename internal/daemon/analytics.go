@@ -125,6 +125,8 @@ func buildLifecycleMetrics(entries []domain.LogEntry) domain.LifecycleMetrics {
 	var lifecycleJobCounts []float64
 	var scaleGaps []float64
 	var lastScaleDownAt time.Time
+	var scaleUpStarts, adoptions int
+	adoptMarks := make(map[string]bool)
 
 	for _, entry := range sortedEntries {
 		switch {
@@ -153,6 +155,16 @@ func buildLifecycleMetrics(entries []domain.LogEntry) domain.LifecycleMetrics {
 			}
 			delete(pendingRunnerJobs, entry.Runner)
 			activeLifecycles[entry.Runner] = lifecycle
+		case entry.EventType == "scale_up" && entry.Action == "started" && entry.Runner != "":
+			scaleUpStarts++
+			if adoptMarks[entry.Runner] {
+				// An in-place registration: the adopt log precedes the
+				// provisioning start for the same runner name.
+				adoptions++
+				delete(adoptMarks, entry.Runner)
+			}
+		case entry.EventType == "scale_up" && entry.Action == "adopting" && entry.Runner != "":
+			adoptMarks[entry.Runner] = true
 		case entry.EventType == "scale_up" && entry.Action == "requested":
 			if !lastScaleDownAt.IsZero() && !entry.Time.Before(lastScaleDownAt) {
 				scaleGaps = append(scaleGaps, entry.Time.Sub(lastScaleDownAt).Seconds())
@@ -176,6 +188,10 @@ func buildLifecycleMetrics(entries []domain.LogEntry) domain.LifecycleMetrics {
 	metrics.ReusedLifecyclePct = reusedLifecyclePct(lifecycleJobCounts)
 	metrics.ScaleDownToScaleUpSamples = len(scaleGaps)
 	metrics.AvgScaleDownToScaleUpS = average(scaleGaps)
+	metrics.AdoptionSamples = adoptions
+	if scaleUpStarts > 0 {
+		metrics.AdoptionPct = float64(adoptions) / float64(scaleUpStarts) * 100
+	}
 	return metrics
 }
 

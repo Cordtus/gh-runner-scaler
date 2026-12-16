@@ -479,7 +479,11 @@ func (r *Reconciler) configureClonedRunner(ctx context.Context, name, token stri
 		}
 	}
 
-	// Install and start the runner service.
+	// Install and start the runner service. An adopted container still
+	// carries its previous service unit; uninstall it first (harmless on
+	// fresh clones, where the unit does not exist).
+	uninstallCmd := []string{"bash", "-c", "cd " + runnerInstallDir + " && ./svc.sh uninstall || true"}
+	r.runtime.ExecCommand(ctx, name, uninstallCmd)
 	svcCmd := []string{"bash", "-c", "cd " + runnerInstallDir + " && ./svc.sh install runner && ./svc.sh start"}
 	if _, err := r.runtime.ExecCommand(ctx, name, svcCmd); err != nil {
 		return r.scaleUpFailure(name, "runner service start failed", err, cleanup(true))

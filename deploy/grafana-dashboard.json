@@ -360,6 +360,63 @@
    "fieldConfig": {
     "defaults": {
      "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "yellow",
+        "value": 25
+       },
+       {
+        "color": "green",
+        "value": 50
+       }
+      ]
+     },
+     "unit": "percent"
+    },
+    "overrides": []
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 3,
+    "x": 15,
+    "y": 4
+   },
+   "id": 49,
+   "options": {
+    "colorMode": "value",
+    "graphMode": "area",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    }
+   },
+   "targets": [
+    {
+     "expr": "last_over_time({job=\"gh-runner-scaler\", service=\"lifecycle-metrics\"} | json adoption_pct | unwrap adoption_pct | __error__=\"\" [5m])",
+     "legendFormat": "adopted",
+     "refId": "A"
+    }
+   ],
+   "title": "Adopted Scale-Ups %",
+   "type": "stat"
+  },
+  {
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "color": {
       "mode": "palette-classic"
      },
      "custom": {
