@@ -211,6 +211,14 @@ func (r *Reconciler) ReconcileDemand(ctx context.Context, demand domain.Capacity
 			r.state.SetLastActive(ctx, c.Name, now)
 
 		case !runnerFound:
+			// The baseline is never an orphan: the baseline-repair path in
+			// the scale-up step owns its registration (and must register it
+			// non-ephemeral even when the class runs ephemeral). The orphan
+			// branch would otherwise adopt it under the class's ephemeral
+			// mode and make the permanent runner deregister after one job.
+			if r.cfg.Baseline && c.Name == r.cfg.BaselineName {
+				continue
+			}
 			// Container is running but has no registered runner in this
 			// class's target. Three legitimate states reach this branch:
 			// the normal ephemeral post-job window (the runner deregisters

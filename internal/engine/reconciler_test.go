@@ -1840,3 +1840,49 @@ func TestScaleUp_EphemeralModeKeepsFlag(t *testing.T) {
 		t.Errorf("ephemeral runner must register with --ephemeral; exec calls = %v", runtime.execCalls)
 	}
 }
+
+func TestOrphan_BaselineNeverAdoptedOrTornDown(t *testing.T) {
+	runtime := newMockRuntime()
+	runtime.containers["auto-1"] = domain.StatusRunning
+
+	// The baseline container has no registered runner and the class has
+	// queued demand: the orphan branch must skip it entirely — the
+	// baseline-repair path owns its registration.
+	ci := &mockCI{
+		runners:  []domain.Runner{{ID: 1, Name: "other", Busy: true, Status: "online", Labels: []string{"self-hosted"}}},
+		regToken: "test-token",
+		prefix:   "auto",
+	}
+	state := newMockState()
+	state.states["auto-1"] = time.Now().Add(-30 * time.Minute)
+
+	r := newTestReconcilerFull(runtime, ci, state, nil, nil, false)
+	r.cfg.Baseline = true
+	r.cfg.BaselineName = "auto-1"
+
+	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{QueuedJobs: 2}); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	if _, ok := runtime.containers["auto-1"]; !ok {
+		t.Fatal("the baseline container must never be deleted by the orphan branch")
+	}
+	// The baseline-repair path (not the orphan branch) may service the
+	// baseline — its registration must be NON-ephemeral even when the
+	// class runs persistent, and it must register exactly once.
+	repairs := 0
+	for _, cmd := range runtime.execCalls {
+		joined := strings.Join(cmd, " ")
+		if strings.Contains(joined, "config.sh --url") && strings.Contains(joined, "name 'auto-1'") {
+			repairs++
+			if strings.Contains(joined, "--ephemeral") {
+				t.Fatalf("the baseline must never register ephemeral: %s", joined)
+			}
+		}
+	}
+	if repairs != 1 {
+		t.Fatalf("expected exactly one baseline repair registration, got %d; exec calls = %v", repairs, runtime.execCalls)
+	}
+}
