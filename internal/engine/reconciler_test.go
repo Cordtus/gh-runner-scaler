@@ -301,6 +301,10 @@ func newTestReconciler(runtime *mockRuntime, ci *mockCI, state *mockState, cache
 }
 
 func newTestReconcilerWithForeign(runtime *mockRuntime, ci *mockCI, state *mockState, cache *mockCache, foreign func(context.Context) (map[string]bool, error)) *Reconciler {
+	return newTestReconcilerFull(runtime, ci, state, cache, foreign, true)
+}
+
+func newTestReconcilerFull(runtime *mockRuntime, ci *mockCI, state *mockState, cache *mockCache, foreign func(context.Context) (map[string]bool, error), ephemeral bool) *Reconciler {
 	return NewReconciler(
 		ReconcilerConfig{
 			Prefix:         "auto",
@@ -316,10 +320,15 @@ func newTestReconcilerWithForeign(runtime *mockRuntime, ci *mockCI, state *mockS
 				TempMaxAge: 6 * time.Hour,
 				Paths:      []string{"/cache/buildx"},
 			},
+			Ephemeral:      ephemeral,
 			ForeignRunners: foreign,
 		},
 		runtime, cache, ci, state, nil,
 	)
+}
+
+func newTestReconcilerWithPersistent(runtime *mockRuntime, ci *mockCI, state *mockState, cache *mockCache) *Reconciler {
+	return newTestReconcilerFull(runtime, ci, state, cache, nil, false)
 }
 
 func TestReconcileDemand_DoesNotCreateOverflowWithoutQueuedWork(t *testing.T) {
@@ -1771,5 +1780,63 @@ func TestOrphan_TeardownStillFiresWithoutDemandOrOwnership(t *testing.T) {
 	defer runtime.mu.Unlock()
 	if _, ok := runtime.containers["auto-1"]; ok {
 		t.Error("a true orphan with no demand and no foreign owner must be cleaned up")
+	}
+}
+
+func TestScaleUp_PersistentModeOmitsEphemeralFlag(t *testing.T) {
+	runtime := newMockRuntime()
+	ci := &mockCI{
+		runners:  []domain.Runner{{ID: 1, Name: "permanent", Busy: true, Status: "online"}},
+		regToken: "test-token",
+		prefix:   "auto",
+	}
+	state := newMockState()
+	r := newTestReconcilerWithPersistent(runtime, ci, state, nil)
+
+	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{QueuedJobs: 1}); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	var configCmd string
+	for _, cmd := range runtime.execCalls {
+		joined := strings.Join(cmd, " ")
+		if strings.Contains(joined, "config.sh --url") {
+			configCmd = joined
+		}
+	}
+	if configCmd == "" {
+		t.Fatalf("expected a registration command; exec calls = %v", runtime.execCalls)
+	}
+	if strings.Contains(configCmd, "--ephemeral") {
+		t.Errorf("persistent runner must not register with --ephemeral: %s", configCmd)
+	}
+}
+
+func TestScaleUp_EphemeralModeKeepsFlag(t *testing.T) {
+	runtime := newMockRuntime()
+	ci := &mockCI{
+		runners:  []domain.Runner{{ID: 1, Name: "permanent", Busy: true, Status: "online"}},
+		regToken: "test-token",
+		prefix:   "auto",
+	}
+	state := newMockState()
+	r := newTestReconciler(runtime, ci, state, nil)
+
+	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{QueuedJobs: 1}); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	found := false
+	for _, cmd := range runtime.execCalls {
+		if strings.Contains(strings.Join(cmd, " "), "config.sh --url") && strings.Contains(strings.Join(cmd, " "), "--ephemeral") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("ephemeral runner must register with --ephemeral; exec calls = %v", runtime.execCalls)
 	}
 }

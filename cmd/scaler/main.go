@@ -233,6 +233,7 @@ func wireRunnerGroups(cfg *config.Config, log *slog.Logger) ([]daemon.RunnerGrou
 				// generic prefix reconciles the pool.
 				ProtectedContainers: protectedContainersFor(cfg, class, baselineNames),
 				ForeignRunners:      foreignRunners,
+				Ephemeral:           class.Ephemeral,
 				Observability:       observability,
 			},
 			runtime, cache, ci, state, log.With("runner_group", class.ID),

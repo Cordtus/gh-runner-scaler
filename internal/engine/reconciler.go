@@ -49,9 +49,14 @@ type ReconcilerConfig struct {
 	// prefix, a container registered by a sibling class is that class's
 	// property, not an orphan. Nil means single-class pool (no check).
 	ForeignRunners func(ctx context.Context) (map[string]bool, error)
-	ReadyCheck      []string      // command to poll inside container (e.g. ["test", "-f", "/home/runner/config.sh"])
-	ReadyTimeout    time.Duration // max wait for container boot
-	Observability   *runnerobs.Bootstrapper
+	// Ephemeral registers overflow runners with --ephemeral (one job per
+	// runner, self-deregistration after). False keeps runners registered
+	// and idle between jobs so a warm runner serves the next queued job
+	// without provisioning. The idle teardown deregisters either way.
+	Ephemeral     bool
+	ReadyCheck    []string      // command to poll inside container (e.g. ["test", "-f", "/home/runner/config.sh"])
+	ReadyTimeout  time.Duration // max wait for container boot
+	Observability *runnerobs.Bootstrapper
 }
 
 // Reconciler implements the scale-up/scale-down decision loop.
@@ -401,7 +406,13 @@ func (r *Reconciler) adoptMaterializing(ctx context.Context, name string) bool {
 	return true
 }
 
-func (r *Reconciler) configureClonedRunner(ctx context.Context, name, token string, ephemeral bool) error {
+func (r *Reconciler) configureClonedRunner(ctx context.Context, name, token string, _ bool) error {
+	// The class-level mode governs every registration. The baseline repair
+	// path overrides explicitly (it is always non-ephemeral).
+	return r.configureRunner(ctx, name, token, r.cfg.Ephemeral)
+}
+
+func (r *Reconciler) configureRunner(ctx context.Context, name, token string, ephemeral bool) error {
 	r.log.Info("scaling up", "event_type", "scale_up", "action", "started", "container", name, "runner", name)
 
 	// The permanent baseline is repaired in place and must survive any
@@ -553,7 +564,7 @@ func (r *Reconciler) ensureBaseline(ctx context.Context, runners []domain.Runner
 		if err := r.runtime.CloneFromTemplate(ctx, r.cfg.BaselineName); err != nil {
 			return 0, fmt.Errorf("cloning baseline template: %w", err)
 		}
-		if err := r.configureClonedRunner(ctx, r.cfg.BaselineName, token, false); err != nil {
+		if err := r.configureRunner(ctx, r.cfg.BaselineName, token, false); err != nil {
 			return 0, err
 		}
 		r.log.Info("baseline ready", "event_type", "baseline", "action", "completed", "container", r.cfg.BaselineName)
@@ -588,7 +599,7 @@ func (r *Reconciler) ensureBaseline(ctx context.Context, runners []domain.Runner
 		return 0, fmt.Errorf("getting baseline registration token: %w", err)
 	}
 	defer r.resumeRunnerInventoryCache()
-	if err := r.configureClonedRunner(ctx, r.cfg.BaselineName, token, false); err != nil {
+	if err := r.configureRunner(ctx, r.cfg.BaselineName, token, false); err != nil {
 		return 0, err
 	}
 	r.log.Info("baseline re-registered in place", "event_type", "baseline", "action", "completed", "container", r.cfg.BaselineName)
