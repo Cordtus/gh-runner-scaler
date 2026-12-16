@@ -36,7 +36,6 @@ func (daemonTestRuntime) WaitForReady(context.Context, string, []string, time.Du
 func (daemonTestRuntime) ListContainers(context.Context, string) ([]domain.Container, error) {
 	return nil, nil
 }
-func (daemonTestRuntime) EnsureCloneNIC(context.Context, string) error { return nil }
 func (daemonTestRuntime) GetContainerStatus(context.Context, string) (domain.ContainerStatus, error) {
 	return domain.StatusUnknown, nil
 }
@@ -60,7 +59,6 @@ func (r *syncCountingRuntime) WaitForReady(context.Context, string, []string, ti
 func (r *syncCountingRuntime) ListContainers(context.Context, string) ([]domain.Container, error) {
 	return r.containers, nil
 }
-func (r *syncCountingRuntime) EnsureCloneNIC(context.Context, string) error { return nil }
 func (r *syncCountingRuntime) GetContainerStatus(context.Context, string) (domain.ContainerStatus, error) {
 	return domain.StatusUnknown, nil
 }

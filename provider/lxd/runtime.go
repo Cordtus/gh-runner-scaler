@@ -244,14 +244,6 @@ func (r *Runtime) CloneFromTemplate(ctx context.Context, name string) error {
 	return r.ensureCloneNIC(ctx, name)
 }
 
-// EnsureCloneNIC exposes the clone NIC fixes to the reconciler so a clone
-// adopted before its provisioning ran (daemon restart mid-scale-up, finished
-// LXD create op, no provisioning state) starts without the template's
-// inherited volatile MAC. Idempotent; see ensureCloneNIC.
-func (r *Runtime) EnsureCloneNIC(ctx context.Context, name string) error {
-	return r.ensureCloneNIC(ctx, name)
-}
-
 // ensureCloneNIC applies the clone NIC fixes idempotently: clear volatile
 // MAC entries inherited from the template, enforce the managed network on
 // eth0, and pin a static address derived from the name's sequence number.

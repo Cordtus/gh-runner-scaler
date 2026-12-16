@@ -16,12 +16,6 @@ type ContainerRuntime interface {
 	// CloneFromTemplate creates a new container by cloning the configured template.
 	CloneFromTemplate(ctx context.Context, name string) error
 
-	// EnsureCloneNIC applies idempotent clone NIC fixes (clear volatile MAC
-	// entries inherited from the template, enforce the managed network, pin
-	// the static address) so an adopted, partially provisioned clone can
-	// boot. Providers without the concept return nil.
-	EnsureCloneNIC(ctx context.Context, name string) error
-
 	// StartContainer boots a stopped container.
 	StartContainer(ctx context.Context, name string) error
 

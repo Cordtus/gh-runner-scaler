@@ -242,8 +242,6 @@ func (m *metricsTestRuntime) ListContainers(_ context.Context, prefix string) ([
 	return filtered, nil
 }
 
-func (m *metricsTestRuntime) EnsureCloneNIC(context.Context, string) error { return nil }
-
 func (m *metricsTestRuntime) GetContainerStatus(context.Context, string) (domain.ContainerStatus, error) {
 	return domain.StatusUnknown, nil
 }
