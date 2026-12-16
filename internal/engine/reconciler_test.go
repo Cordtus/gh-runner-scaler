@@ -23,6 +23,8 @@ type mockRuntime struct {
 	statusCalls             int
 	cloneCalls              int
 	startCalls              int
+	nicCalls                int
+	nicErr                  error
 	stopCalls               int
 	requireServiceUninstall bool
 	serviceInstalled        bool
@@ -57,6 +59,13 @@ func (m *mockRuntime) CloneFromTemplate(_ context.Context, name string) error {
 	}
 	m.containers[name] = domain.StatusStopped
 	return nil
+}
+
+func (m *mockRuntime) EnsureCloneNIC(_ context.Context, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nicCalls++
+	return m.nicErr
 }
 
 func (m *mockRuntime) StartContainer(_ context.Context, name string) error {
@@ -1186,6 +1195,12 @@ func TestReconcileDemand_MaterializingCloneIsAdoptedWhenDemandPersists(t *testin
 	}
 	if runtime.startCalls < 1 {
 		t.Error("materializing clone was never started")
+	}
+	// The adopt path must apply the clone NIC fixes before the start: an
+	// adopted clone can carry the template's inherited volatile MAC (daemon
+	// restart mid-scale-up), and LXD start validation rejects it.
+	if runtime.nicCalls < 1 {
+		t.Error("EnsureCloneNIC was never called before adopting the clone")
 	}
 	state.mu.Lock()
 	defer state.mu.Unlock()

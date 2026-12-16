@@ -457,6 +457,20 @@ func (r *Reconciler) configureRunner(ctx context.Context, name, token string, ep
 		}
 	}
 
+	// A clone adopted before its provisioning ran (daemon restart mid-scale-up,
+	// finished LXD create op) still carries the template's inherited volatile
+	// MAC; starting it fails LXD validation with a MAC collision. Apply the
+	// clone NIC fixes before every start — idempotent, and the baseline's own
+	// fresh MAC is kept by the clear rule. A still-running create op rejects
+	// config updates with the busy error: defer the attempt like the start
+	// path does, no cleanup.
+	if err := r.runtime.EnsureCloneNIC(ctx, name); err != nil {
+		if isCreateOpBusy(err) {
+			return fmt.Errorf("%w: %v", errCreateOpBusy, err)
+		}
+		return r.scaleUpFailure(name, "preparing clone NIC", err, cleanup(false))
+	}
+
 	// Start container. A running instance (the in-place baseline repair)
 	// is already booted — starting it again is a LXD error. An unknown
 	// status (lookup failure) still attempts the start, exactly like the
