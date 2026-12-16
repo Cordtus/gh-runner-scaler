@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -296,6 +297,10 @@ func (m *mockState) ListAll(_ context.Context) (map[string]domain.ContainerState
 // --- Tests ---
 
 func newTestReconciler(runtime *mockRuntime, ci *mockCI, state *mockState, cache *mockCache) *Reconciler {
+	return newTestReconcilerWithForeign(runtime, ci, state, cache, nil)
+}
+
+func newTestReconcilerWithForeign(runtime *mockRuntime, ci *mockCI, state *mockState, cache *mockCache, foreign func(context.Context) (map[string]bool, error)) *Reconciler {
 	return NewReconciler(
 		ReconcilerConfig{
 			Prefix:         "auto",
@@ -311,6 +316,7 @@ func newTestReconciler(runtime *mockRuntime, ci *mockCI, state *mockState, cache
 				TempMaxAge: 6 * time.Hour,
 				Paths:      []string{"/cache/buildx"},
 			},
+			ForeignRunners: foreign,
 		},
 		runtime, cache, ci, state, nil,
 	)
@@ -1649,5 +1655,109 @@ func TestReconcileDemand_UnnumberedContainersAreNeverManaged(t *testing.T) {
 	}
 	if _, exists := runtime.containers["gh-runner"]; !exists {
 		t.Fatal("unnumbered container was managed by the scaler")
+	}
+}
+
+func TestOrphan_KeptWhenDemandExceedsCapacity(t *testing.T) {
+	runtime := newMockRuntime()
+	runtime.containers["auto-1"] = domain.StatusRunning
+
+	// One idle registered runner; the orphan (auto-1) is unregistered.
+	ci := &mockCI{
+		runners:     []domain.Runner{{ID: 1, Name: "permanent", Busy: false, Status: "online", Labels: []string{"self-hosted"}}},
+		removeToken: "remove-token",
+		regToken:    "test-token",
+		prefix:      "auto",
+	}
+	state := newMockState()
+	state.states["auto-1"] = time.Now().Add(-10 * time.Minute)
+
+	r := newTestReconciler(runtime, ci, state, nil)
+	// Two queued jobs against one available runner: the orphan is the
+	// cheapest capacity — adopt it in place, never tear it down.
+	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{QueuedJobs: 2}); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	if _, ok := runtime.containers["auto-1"]; !ok {
+		t.Fatal("orphan must be adopted, not torn down, while demand exceeds capacity")
+	}
+	// The adopt path re-registered the runner inside the container
+	// (config.sh --ephemeral, then svc.sh install+start) instead of
+	// deleting it.
+	hasConfig, hasService := false, false
+	for _, cmd := range runtime.execCalls {
+		joined := strings.Join(cmd, " ")
+		if strings.Contains(joined, "config.sh") {
+			hasConfig = true
+		}
+		if strings.Contains(joined, "svc.sh install") {
+			hasService = true
+		}
+	}
+	if !hasConfig || !hasService {
+		t.Fatalf("expected the orphan to be re-registered in place; exec calls = %v", runtime.execCalls)
+	}
+}
+
+func TestOrphan_ForeignOwnedIsNeverTornDown(t *testing.T) {
+	runtime := newMockRuntime()
+	runtime.containers["auto-1"] = domain.StatusRunning
+
+	// No queued demand and no local runner for the name: the orphan
+	// fallback WOULD fire — except a sibling class owns the container.
+	ci := &mockCI{
+		runners:     []domain.Runner{{ID: 1, Name: "permanent", Busy: false, Status: "online", Labels: []string{"self-hosted"}}},
+		removeToken: "remove-token",
+		prefix:      "auto",
+	}
+	state := newMockState()
+	state.states["auto-1"] = time.Now().Add(-30 * time.Minute)
+
+	foreign := func(context.Context) (map[string]bool, error) {
+		return map[string]bool{"auto-1": true}, nil
+	}
+	r := newTestReconcilerWithForeign(runtime, ci, state, nil, foreign)
+
+	if err := r.ReconcileDemand(context.Background(), domain.CapacityDemand{QueuedJobs: 1}); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	if _, ok := runtime.containers["auto-1"]; !ok {
+		t.Fatal("a sibling class's container must never be orphan-torn down")
+	}
+}
+
+func TestOrphan_TeardownStillFiresWithoutDemandOrOwnership(t *testing.T) {
+	runtime := newMockRuntime()
+	runtime.containers["auto-1"] = domain.StatusRunning
+
+	ci := &mockCI{
+		runners:     []domain.Runner{{ID: 1, Name: "permanent", Busy: false, Status: "online", Labels: []string{"self-hosted"}}},
+		removeToken: "remove-token",
+		prefix:      "auto",
+	}
+	state := newMockState()
+	state.states["auto-1"] = time.Now().Add(-30 * time.Minute)
+
+	// The foreign hook knows nothing about the name, and no demand exists:
+	// the plain orphan teardown must still work (no behavior regression).
+	foreign := func(context.Context) (map[string]bool, error) {
+		return map[string]bool{}, nil
+	}
+	r := newTestReconcilerWithForeign(runtime, ci, state, nil, foreign)
+
+	if err := r.Reconcile(context.Background()); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	if _, ok := runtime.containers["auto-1"]; ok {
+		t.Error("a true orphan with no demand and no foreign owner must be cleaned up")
 	}
 }
