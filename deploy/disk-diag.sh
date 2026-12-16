@@ -50,7 +50,7 @@ fi
 
 echo
 echo "===== 5. THE decisive probe: a real LXD template copy (stopped, deleted after) ====="
-if lxc list --format csv -c n | grep -q "^scaler-probe,$"; then
+if lxc list --format csv -c n | grep -qx "scaler-probe"; then
   lxc delete --force scaler-probe
 fi
 time lxc copy gh-runner-template scaler-probe --instance-only
